@@ -1,0 +1,17 @@
+# Data and model outputs: never commit (email text, unclear redistribution terms)
+data_clean/
+data_raw/
+outputs/
+*.csv
+*.mbox
+*.json
+!notebooks/*.ipynb
+# Secrets
+.env
+*.token
+hf_token*
+# Python
+__pycache__/
+.venv/
+venv/
+.ipynb_checkpoints/
