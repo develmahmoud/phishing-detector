@@ -14,6 +14,20 @@ Working title: *Evaluating Prompt Sensitivity and Cross-Source Robustness in Tex
 - `notebooks/02_generate_source_C.ipynb`: original Colab notebook, outputs cleared (they contained email text).
 - `docs/`: protocol, deviations and pipeline notes (copy from the Claude project; see below).
 
+## Detector pilot (development data only)
+```
+# 1. development emails for Sources A and C (kept out of the test pool)
+python src/extend_source_c.py draw    --dev --n-legit 80 --n-phish 80
+python src/extend_source_c.py rewrite --dev
+# 2. build the pilot set (about 100 emails per source); Source B from a leftover pool with columns text,y
+python src/make_pilot_set.py --b-pool data_clean/pilot_B.csv --n-per-class 50
+# 3. one checkpoint at a time
+python src/pilot_detector.py run --model qwen35_27b --pilot-set data_clean/pilot_set.csv
+python src/pilot_detector.py summary --file outputs/pilot_qwen35_27b.csv
+```
+Models are listed in `src/models.json`. Prompts P1 to P6 are in `src/prompts.py` and are drafts until frozen.
+The Inkling 2 Mini (llama.cpp) backend is not implemented yet.
+
 ## Not in this repository
 The email data, rewrites and detector outputs. Their redistribution terms differ (Nazario CC BY 4.0; SpamAssassin terms to confirm; E-PhishLLM states no licence) and some contain personal data. They stay in the private Drive folder `phishing_study/`.
 

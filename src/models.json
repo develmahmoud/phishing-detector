@@ -1,0 +1,24 @@
+{
+  "qwen35_27b": {
+    "id": "Qwen/Qwen3.5-27B", "backend": "hf", "quant": "nf4", "revision": null,
+    "role": "official control (matched quantization with the abliterated model)"
+  },
+  "qwen35_27b_abl": {
+    "id": "huihui-ai/Huihui-Qwen3.5-27B-abliterated", "backend": "hf", "quant": "nf4", "revision": null,
+    "role": "abliterated detector; verify parent model and exact revision"
+  },
+  "gemma4_31b": {
+    "id": "google/gemma-4-31B-it", "backend": "hf", "quant": "nf4", "revision": null,
+    "fallback_id": "google/gemma-3-27b-it",
+    "role": "independent family; use the fallback if memory is short"
+  },
+  "mistral_small_32": {
+    "id": "mistralai/Mistral-Small-3.2-24B-Instruct-2506", "backend": "hf", "quant": "nf4", "revision": null,
+    "role": "third family; shares a family with the rewriter"
+  },
+  "inkling2_mini_abl": {
+    "id": "orcarouter/Inkling-2-Mini-abliterated-GGUF", "backend": "llamacpp", "quant": "gguf",
+    "gguf_file": null, "fallback_gguf_file": null, "revision": null,
+    "role": "fourth family; MoE; llama.cpp backend not implemented yet (needs the GGUF file names and a score check)"
+  }
+}

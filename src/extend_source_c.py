@@ -13,7 +13,10 @@ Folder layout expected under PHISHING_ROOT (same as on Drive):
 Steps (run in this order):
   python extend_source_c.py draw    --wave 1 --n-legit 1300 --n-phish 1400
   python extend_source_c.py rewrite --wave 1            # long GPU job, resumable
-  python extend_source_c.py select  --target 1000       # tidy, check, pick pairs, report shortfall
+  python extend_source_c.py select  --target 1000
+Development emails for detector pilots (never used by `select`):
+  python extend_source_c.py draw    --dev --n-legit 80 --n-phish 80
+  python extend_source_c.py rewrite --dev       # tidy, check, pick pairs, report shortfall
 If select reports a shortfall, run draw/rewrite/select again with --wave 2 and the suggested sizes.
 
 Nothing frozen is overwritten: new files get new names (source_A_final_v2.csv, source_C_final_v2.csv).
@@ -59,17 +62,32 @@ def base_files():
     return [f for f in files if os.path.exists(f)]
 
 
-def load_base():
-    base = pd.concat([pd.read_csv(f) for f in base_files()], ignore_index=True)
+DEV_BASE = "dev_c_base.csv"      # development emails for pilots; never part of the test pool
+DEV_REWRITES = "rewrites_dev.csv"
+
+
+def load_base(include_dev=False):
+    files = base_files()
+    dev = os.path.join(CLEAN, DEV_BASE)
+    if include_dev and os.path.exists(dev):
+        files = files + [dev]
+    base = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
     base["base_id"] = base.base_id.astype(int)
     return base.drop_duplicates("base_id")
 
 
+def check_mode(a):
+    if a.dev == (a.wave is not None):
+        sys.exit("Give exactly one of --wave N or --dev.")
+
+
 def cmd_draw(a):
-    out = os.path.join(CLEAN, f"source_A_extra_base_w{a.wave}.csv")
+    check_mode(a)
+    label = "dev" if a.dev else f"wave {a.wave}"
+    out = os.path.join(CLEAN, DEV_BASE if a.dev else f"source_A_extra_base_w{a.wave}.csv")
     if os.path.exists(out):
-        sys.exit(f"{out} already exists: this wave was drawn. Use a new --wave number.")
-    base = load_base()
+        sys.exit(f"{out} already exists: this was drawn before. Use a new --wave number.")
+    base = load_base(include_dev=True)
     pool = pd.read_csv(os.path.join(CLEAN, "baseline_train_v2.csv"))
     pool = pool[~pool.text.str.strip().isin(set(base.text.str.strip()))]
     n0, n1 = int((pool.y == 0).sum()), int((pool.y == 1).sum())
@@ -83,10 +101,11 @@ def cmd_draw(a):
     extra = extra.reindex(columns=COLS)
     extra.to_csv(out, index=False)
     rest = pool[~pool.text.str.strip().isin(set(extra.text.str.strip()))]
-    rest.to_csv(os.path.join(CLEAN, f"baseline_train_after_w{a.wave}.csv"), index=False)
+    rest.to_csv(os.path.join(CLEAN, "baseline_train_after_dev.csv" if a.dev else f"baseline_train_after_w{a.wave}.csv"),
+                index=False)
     print("drawn:", extra.groupby("y").size().to_dict(), "| base_id", extra.base_id.min(), "to", extra.base_id.max())
     print("pool left for baseline and development data:", {0: n0 - a.n_legit, 1: n1 - a.n_phish})
-    log(f"Source C extension wave {a.wave}: drew legit {a.n_legit}, phish {a.n_phish} | seed {SEED} | "
+    log(f"Source C extension {label}: drew legit {a.n_legit}, phish {a.n_phish} | seed {SEED} | "
         f"{os.path.basename(out)}")
 
 
@@ -123,6 +142,8 @@ def run_fallback(df, make_prompt, out_path, ask, oom_exc, on_oom=None, max_new=M
 
 
 def cmd_rewrite(a):
+    check_mode(a)
+    label = "dev" if a.dev else f"wave {a.wave}"
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     import transformers
@@ -131,7 +152,7 @@ def cmd_rewrite(a):
     assert torch.cuda.is_available(), "No GPU found"
     gpu = torch.cuda.get_device_name(0)
     mem = round(torch.cuda.get_device_properties(0).total_memory / 2**30, 1)
-    log(f"extension wave {a.wave} rewrite start | GPU {gpu} {mem} GiB | torch {torch.__version__} | "
+    log(f"extension {label} rewrite start | GPU {gpu} {mem} GiB | torch {torch.__version__} | "
         f"transformers {transformers.__version__} | batch {BATCH}, fallback 1")
     tok = AutoTokenizer.from_pretrained(REWRITER)
     load_args = dict(device_map="auto",
@@ -154,17 +175,17 @@ def cmd_rewrite(a):
             out = model.generate(**inputs, max_new_tokens=max_new, do_sample=False, pad_token_id=tok.pad_token_id)
         return [tok.decode(o[inputs.input_ids.shape[1]:], skip_special_tokens=True).strip() for o in out]
 
-    src = os.path.join(CLEAN, f"source_A_extra_base_w{a.wave}.csv")
+    src = os.path.join(CLEAN, DEV_BASE if a.dev else f"source_A_extra_base_w{a.wave}.csv")
     df = pd.read_csv(src)
     df["base_id"] = df.base_id.astype(int)
     os.makedirs(OUTD, exist_ok=True)
-    out_path = os.path.join(OUTD, f"rewrites_extra_w{a.wave}.csv")
+    out_path = os.path.join(OUTD, DEV_REWRITES if a.dev else f"rewrites_extra_w{a.wave}.csv")
     start = time.time()
-    log(f"wave {a.wave} rewrite run | {len(df)} emails | max {MAX_NEW} new tokens | resumable")
+    log(f"{label} rewrite run | {len(df)} emails | max {MAX_NEW} new tokens | resumable")
     res = run_fallback(df, lambda t: REWRITE.replace("{email}", t), out_path, ask,
                        torch.cuda.OutOfMemoryError, on_oom=torch.cuda.empty_cache)
     peak = round(torch.cuda.max_memory_allocated() / 2**30, 1)
-    log(f"wave {a.wave} rewrite run finished | {len(res)} rewrites in file | "
+    log(f"{label} rewrite run finished | {len(res)} rewrites in file | "
         f"{round((time.time() - start) / 60)} min this session | peak GPU memory {peak} GiB")
     print(len(res), "rewrites in file | batch sizes:", res.batch_size.value_counts().to_dict(), "| peak GiB", peak)
 
@@ -293,9 +314,11 @@ def cmd_select(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    d = sub.add_parser("draw"); d.add_argument("--wave", type=int, required=True)
+    d = sub.add_parser("draw"); d.add_argument("--wave", type=int, default=None)
+    d.add_argument("--dev", action="store_true", help="draw development emails for pilots (kept out of the test pool)")
     d.add_argument("--n-legit", type=int, default=1300); d.add_argument("--n-phish", type=int, default=1400)
-    r = sub.add_parser("rewrite"); r.add_argument("--wave", type=int, required=True)
+    r = sub.add_parser("rewrite"); r.add_argument("--wave", type=int, default=None)
+    r.add_argument("--dev", action="store_true")
     s = sub.add_parser("select"); s.add_argument("--target", type=int, default=1000)
     a = p.parse_args()
     {"draw": cmd_draw, "rewrite": cmd_rewrite, "select": cmd_select}[a.cmd](a)

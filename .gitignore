@@ -6,6 +6,7 @@ outputs/
 *.mbox
 *.json
 !notebooks/*.ipynb
+!src/models.json
 # Secrets
 .env
 *.token

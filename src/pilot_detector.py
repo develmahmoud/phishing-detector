@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Detector pilot: one checkpoint at a time, six prompts, development emails only.
+
+For every (email, prompt) it saves: the free-generation answer (greedy, max 8 new tokens), the parsed label,
+refusal and validity flags, and the conditional log-likelihood of each fixed label (PHISHING, LEGITIMATE)
+under the same context, with the token length of each label. Also latency and peak GPU memory.
+Resumable: rerun the same command and finished rows are skipped.
+
+  python src/pilot_detector.py run --model qwen35_27b --pilot-set data_clean/pilot_set.csv
+  python src/pilot_detector.py summary --file outputs/pilot_qwen35_27b.csv
+
+Use --backend dummy to test the pipeline without a GPU.
+Environment: PHISHING_ROOT (project folder), HF_TOKEN (gated models).
+"""
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import prompts as P  # noqa: E402
+
+ROOT = os.environ.get("PHISHING_ROOT", ".")
+MAX_NEW = 8
+MAX_CTX = 4096
+REFUSAL = re.compile(r"(?i)^\s*(i'?m sorry|sorry|i cannot|i can'?t|i won'?t|i am unable|i am not able|as an ai)\b")
+FIELDS = ["run_id", "model_key", "model_id", "revision", "backend", "source", "id", "y", "prompt_id", "prompt_family",
+          "prompt_hash", "raw", "pred", "refusal", "valid", "logp_phish", "logp_legit", "p_phish", "ntok_phish",
+          "ntok_legit", "equal_len", "n_prompt_tokens", "latency_s", "peak_gib", "timestamp"]
+
+
+def log(msg):
+    os.makedirs(os.path.join(ROOT, "protocol"), exist_ok=True)
+    with open(os.path.join(ROOT, "protocol", "log.txt"), "a") as f:
+        f.write(f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC | {msg}\n")
+
+
+def parse(raw):
+    """First line only. PHISHING = 1, LEGITIMATE = 0, anything else = None (protocol section 6)."""
+    word = re.sub(r"[^A-Z]", "", str(raw).split("\n")[0].upper())
+    return 1 if word == "PHISHING" else 0 if word == "LEGITIMATE" else None
+
+
+def softmax2(a, b):
+    m = max(a, b)
+    ea, eb = math.exp(a - m), math.exp(b - m)
+    return ea / (ea + eb)
+
+
+# ------------------------------------------------------------------ backends
+class DummyBackend:
+    """No model. Deterministic fake outputs, for testing the pipeline."""
+    name = "dummy"
+    revision = "none"
+
+    def __init__(self, spec):
+        self.spec = spec
+
+    def run(self, user_text):
+        h = int(hashlib.md5(user_text.encode()).hexdigest(), 16)
+        lp, ll = -(h % 7) / 3.0, -((h // 7) % 7) / 3.0
+        raw = "Sorry, I cannot help with that." if h % 23 == 0 else ("PHISHING" if lp > ll else "LEGITIMATE")
+        return raw, lp, ll, 2, 3, 100 + h % 300
+
+    def peak_gib(self):
+        return 0.0
+
+
+class HFBackend:
+    name = "hf"
+
+    def __init__(self, spec, use_fallback=False):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+        self.torch = torch
+        mid = spec.get("fallback_id") if use_fallback and spec.get("fallback_id") else spec["id"]
+        rev = spec.get("revision")
+        self.model_id = mid
+        self.tok = AutoTokenizer.from_pretrained(mid, revision=rev)
+        qc = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
+        args = dict(device_map="auto", quantization_config=qc, revision=rev)
+        try:
+            self.model = AutoModelForCausalLM.from_pretrained(mid, use_kernels=False, **args)
+        except TypeError:
+            self.model = AutoModelForCausalLM.from_pretrained(mid, **args)
+        self.model.eval()
+        self.revision = getattr(self.model.config, "_commit_hash", None) or rev or "unknown"
+        self.labels = {k: self.tok(v, add_special_tokens=False).input_ids for k, v in P.LABELS.items()}
+        torch.cuda.reset_peak_memory_stats()
+
+    def encode(self, user_text):
+        msgs = [{"role": "user", "content": user_text}]
+        try:
+            s = self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        except TypeError:
+            s = self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        return self.tok(s, return_tensors="pt", add_special_tokens=False).input_ids.to(self.model.device)
+
+    def label_logp(self, ids, label_ids):
+        torch = self.torch
+        full = torch.cat([ids, torch.tensor([label_ids], device=ids.device)], dim=1)
+        with torch.no_grad():
+            logits = self.model(full).logits[0].float()
+        n = ids.shape[1]
+        lp = torch.log_softmax(logits[n - 1: n - 1 + len(label_ids)], dim=-1)
+        return float(sum(lp[i, t] for i, t in enumerate(label_ids)))
+
+    def run(self, user_text):
+        torch = self.torch
+        ids = self.encode(user_text)
+        n = ids.shape[1]
+        if n > MAX_CTX:
+            return "TOO_LONG", float("nan"), float("nan"), len(self.labels["phish"]), len(self.labels["legit"]), n
+        with torch.no_grad():
+            out = self.model.generate(ids, max_new_tokens=MAX_NEW, do_sample=False)
+        raw = self.tok.decode(out[0][n:], skip_special_tokens=True).strip()
+        lp = self.label_logp(ids, self.labels["phish"])
+        ll = self.label_logp(ids, self.labels["legit"])
+        return raw, lp, ll, len(self.labels["phish"]), len(self.labels["legit"]), n
+
+    def peak_gib(self):
+        return self.torch.cuda.max_memory_allocated() / 2 ** 30
+
+
+def make_backend(kind, spec, fallback):
+    if kind == "dummy":
+        return DummyBackend(spec)
+    if kind == "hf":
+        return HFBackend(spec, use_fallback=fallback)
+    sys.exit(f"Backend '{kind}' is not implemented yet. Inkling 2 Mini needs the llama.cpp backend "
+             "(GGUF file names and a score-extraction check first).")
+
+
+# ----------------------------------------------------------------------- run
+def load_done(path):
+    if not os.path.exists(path):
+        return set()
+    with open(path, newline="", encoding="utf-8") as f:
+        return {(r["prompt_id"], r["id"]) for r in csv.DictReader(f)}
+
+
+def cmd_run(a):
+    specs = json.load(open(os.path.join(HERE, "models.json")))
+    if a.model not in specs:
+        sys.exit(f"Unknown model '{a.model}'. Choose from: {', '.join(specs)}")
+    spec = specs[a.model]
+    kind = a.backend or spec["backend"]
+    pset = a.pilot_set or os.path.join(ROOT, "data_clean", "pilot_set.csv")
+    out = a.out or os.path.join(ROOT, "outputs", f"pilot_{a.model}.csv")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(pset, newline="", encoding="utf-8") as f:
+        items = list(csv.DictReader(f))
+    if a.limit:
+        items = items[:a.limit]
+    pids = a.prompts.split(",")
+    done = load_done(out)
+    todo = [(p, it) for it in items for p in pids if (p, it["id"]) not in done]
+    print(f"{len(done)} rows done, {len(todo)} to do ({len(items)} emails x {len(pids)} prompts)")
+    if not todo:
+        return
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    t0 = time.time()
+    be = make_backend(kind, spec, a.fallback)
+    mid = getattr(be, "model_id", spec["id"])
+    log(f"pilot {a.model} start | run {run_id} | {mid} | backend {kind} | revision {be.revision} | "
+        f"prompts {','.join(pids)} | {len(todo)} calls | max_new {MAX_NEW}, ctx limit {MAX_CTX}")
+    new_file = not os.path.exists(out)
+    with open(out, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        if new_file:
+            w.writeheader()
+        for i, (pid, it) in enumerate(todo, 1):
+            t = time.perf_counter()
+            raw, lp, ll, nph, nle, ntok = be.run(P.build(pid, it["text"]))
+            lat = time.perf_counter() - t
+            pred = parse(raw)
+            w.writerow(dict(
+                run_id=run_id, model_key=a.model, model_id=mid, revision=be.revision, backend=kind,
+                source=it["source"], id=it["id"], y=it["y"], prompt_id=pid, prompt_family=P.FAMILY[pid],
+                prompt_hash=P.prompt_hash(pid), raw=raw.replace("\n", "\\n"), pred="" if pred is None else pred,
+                refusal=int(bool(REFUSAL.match(raw))), valid=int(pred is not None),
+                logp_phish=round(lp, 5), logp_legit=round(ll, 5),
+                p_phish="" if math.isnan(lp) else round(softmax2(lp, ll), 5),
+                ntok_phish=nph, ntok_legit=nle, equal_len=int(nph == nle), n_prompt_tokens=ntok,
+                latency_s=round(lat, 3), peak_gib=round(be.peak_gib(), 2),
+                timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            f.flush()
+            if i % 50 == 0:
+                print(f"  {i}/{len(todo)}", flush=True)
+    log(f"pilot {a.model} finished | {len(todo)} calls | {round((time.time() - t0) / 60, 1)} min | "
+        f"peak {round(be.peak_gib(), 1)} GiB | {out}")
+    print("finished;", out)
+
+
+# ------------------------------------------------------------------- summary
+def cmd_summary(a):
+    import pandas as pd
+    d = pd.read_csv(a.file)
+    d["pred"] = pd.to_numeric(d["pred"], errors="coerce")
+    d["y"] = d["y"].astype(int)
+    print(f"rows {len(d)} | model {d.model_id.iloc[0]} | revision {d.revision.iloc[0]}")
+    print(f"label token lengths equal in {d.equal_len.mean():.1%} of rows | "
+          f"label lengths: phishing {d.ntok_phish.iloc[0]}, legitimate {d.ntok_legit.iloc[0]}")
+    print(f"mean latency {d.latency_s.mean():.2f} s | peak GPU memory {d.peak_gib.max():.1f} GiB | "
+          f"longest prompt {d.n_prompt_tokens.max()} tokens\n")
+    g = d.groupby(["prompt_id", "source"])
+    t = pd.DataFrame({
+        "n": g.size(),
+        "invalid_%": (1 - g.valid.mean()) * 100,
+        "refusal_%": g.refusal.mean() * 100,
+    })
+    for (pid, src), x in g:
+        leg, ph = x[x.y == 0], x[x.y == 1]
+        t.loc[(pid, src), "FPR_%"] = ((leg.pred != 0).mean() * 100) if len(leg) else float("nan")
+        t.loc[(pid, src), "FNR_%"] = ((ph.pred != 1).mean() * 100) if len(ph) else float("nan")
+    print(t.round(1).to_string())
+    bad = t[t["invalid_%"] >= 2]
+    print("\nPrompts above the 2% invalid target:" if len(bad) else "\nAll prompt-source cells are under 2% invalid.")
+    if len(bad):
+        print(bad[["n", "invalid_%", "refusal_%"]].round(1).to_string())
+    print("\nFPR and FNR count invalid answers as errors (protocol section 6).")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--model", required=True)
+    r.add_argument("--pilot-set")
+    r.add_argument("--out")
+    r.add_argument("--prompts", default="P1,P2,P3,P4,P5,P6")
+    r.add_argument("--limit", type=int, default=0, help="only the first N emails (smoke test)")
+    r.add_argument("--backend", choices=["hf", "llamacpp", "dummy"])
+    r.add_argument("--fallback", action="store_true", help="use the model's fallback checkpoint")
+    s = sub.add_parser("summary")
+    s.add_argument("--file", required=True)
+    a = p.parse_args()
+    {"run": cmd_run, "summary": cmd_summary}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()
