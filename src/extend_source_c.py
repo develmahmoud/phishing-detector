@@ -134,9 +134,14 @@ def cmd_rewrite(a):
     log(f"extension wave {a.wave} rewrite start | GPU {gpu} {mem} GiB | torch {torch.__version__} | "
         f"transformers {transformers.__version__} | batch {BATCH}, fallback 1")
     tok = AutoTokenizer.from_pretrained(REWRITER)
-    model = AutoModelForCausalLM.from_pretrained(
-        REWRITER, device_map="auto",
-        quantization_config=BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float16))
+    load_args = dict(device_map="auto",
+                     quantization_config=BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float16))
+    try:
+        # Newer transformers tries to load Hub speed-up kernels that need triton (not available on Windows).
+        # Turning them off keeps the standard layers, as in the Colab runs.
+        model = AutoModelForCausalLM.from_pretrained(REWRITER, use_kernels=False, **load_args)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(REWRITER, **load_args)
     tok.pad_token = tok.eos_token
     tok.padding_side = "left"
     log(f"loaded {REWRITER}, 4-bit")
