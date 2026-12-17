@@ -3,10 +3,11 @@
 Course project, Cybersecurity Threats and Countermeasures, Kocaeli University (Mahmoud Sani).
 Working title: *Evaluating Prompt Sensitivity and Cross-Source Robustness in Text-Only LLM-Based Phishing Email Detection*.
 
-## Status (2026-12-15)
-- Protocol v1 accepted, deviations 1 to 14 logged.
-- Sources A (Nazario + SpamAssassin) and B (E-PhishLLM) cleaned; first 1,000 Source C pairs built.
-- Next: extend Source C to 1,000 pairs per class on the lab GPU (`src/extend_source_c.py`), then detector pilots.
+## Status (2026-12-17)
+- Protocol v1 accepted, deviations 1 to 15 logged (`docs/deviation_15.md`).
+- Sources A (Nazario + SpamAssassin) and B (E-PhishLLM) cleaned.
+- Sources A and C extended to 1,000 pairs per class (candidate files `source_A_final_v2.csv`, `source_C_final_v2.csv`, not yet frozen).
+- Next: rewrite audit, extend Source B and find source D, development data, detector pilots.
 
 ## Contents
 - `src/extend_source_c.py`: resumable Mistral-7B rewriting of extra Source A emails, plus rules v3 selection. Steps: `draw`, `rewrite`, `select`.
