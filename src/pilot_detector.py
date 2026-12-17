@@ -91,9 +91,21 @@ class HFBackend:
         except TypeError:
             self.model = AutoModelForCausalLM.from_pretrained(mid, **args)
         self.model.eval()
-        self.revision = getattr(self.model.config, "_commit_hash", None) or rev or "unknown"
+        self.revision = self._find_revision(mid, rev)
         self.labels = {k: self.tok(v, add_special_tokens=False).input_ids for k, v in P.LABELS.items()}
         torch.cuda.reset_peak_memory_stats()
+
+    def _find_revision(self, mid, rev):
+        """Commit hash of the cached snapshot (the folder name under snapshots/), so runs can be pinned."""
+        try:
+            from huggingface_hub import snapshot_download
+            path = snapshot_download(mid, revision=rev, local_files_only=True, allow_patterns=["config.json"])
+            h = os.path.basename(str(path).rstrip("\\/"))
+            if re.fullmatch(r"[0-9a-f]{40}", h):
+                return h
+        except Exception:
+            pass
+        return getattr(self.model.config, "_commit_hash", None) or rev or "unknown"
 
     def encode(self, user_text):
         msgs = [{"role": "user", "content": user_text}]
