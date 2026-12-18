@@ -54,3 +54,20 @@ not through Python bindings, so the conda environment is not touched.
 3. Start the server in a second terminal and leave it running:
    `E:\llama.cpp-b12633\llama-server.exe -m E:\inkling-gguf\Inkling-2-Mini-abliterated-Mix-16G.gguf -c 4096 -ngl 99 --jinja --port 8080`
 4. In the first terminal: `python src\probe_llamacpp.py` and send the whole output back.
+
+## Source B: extend to 1,000 per class and build a development pool
+
+Uses the raw E-PhishLLM file (commit 3ff53fb) and the cleaning rules of the data preparation notebook.
+Existing files needed in `data_clean/`: `source_B.csv` (the 500 per class test emails) and `pilot_B.csv`.
+
+```
+pip install langdetect scikit-learn
+$env:PHISHING_ROOT = "E:\phishing-study"
+mkdir E:\phishing-study\data_raw\ephishllm -Force
+curl.exe -L -o E:\phishing-study\data_raw\ephishllm\ephishLLM.json https://raw.githubusercontent.com/pajola/e-phishGen/3ff53fb/ephishLLM.json
+python src\extend_source_b.py --raw E:\phishing-study\data_raw\ephishllm\ephishLLM.json
+```
+
+Writes `data_clean\source_B_final_v2.csv` (2,000 test emails), `data_clean\dev_B_pool.csv` (1,000 development emails)
+and `protocol\source_B_v2_report.txt`. The script stops with a message if the first 500 per class do not match
+`source_B.csv`. No GPU needed; it takes about a minute.
