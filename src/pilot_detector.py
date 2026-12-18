@@ -32,7 +32,7 @@ MAX_NEW = 8
 MAX_CTX = 4096
 REFUSAL = re.compile(r"(?i)^\s*(i'?m sorry|sorry|i cannot|i can'?t|i won'?t|i am unable|i am not able|as an ai)\b")
 FIELDS = ["run_id", "model_key", "model_id", "revision", "backend", "source", "id", "y", "prompt_id", "prompt_family",
-          "prompt_hash", "raw", "pred", "refusal", "valid", "logp_phish", "logp_legit", "p_phish", "ntok_phish",
+          "prompt_hash", "raw", "pred", "refusal", "valid", "logp_phish", "logp_legit", "p_phish", "logp1_phish", "logp1_legit", "p1_phish", "ntok_phish",
           "ntok_legit", "equal_len", "n_prompt_tokens", "latency_s", "peak_gib", "timestamp"]
 
 
@@ -67,7 +67,7 @@ class DummyBackend:
         h = int(hashlib.md5(user_text.encode()).hexdigest(), 16)
         lp, ll = -(h % 7) / 3.0, -((h // 7) % 7) / 3.0
         raw = "Sorry, I cannot help with that." if h % 23 == 0 else ("PHISHING" if lp > ll else "LEGITIMATE")
-        return raw, lp, ll, 2, 3, 100 + h % 300
+        return raw, (lp, lp - 0.1), (ll, ll - 0.1), 2, 3, 100 + h % 300
 
     def peak_gib(self):
         return 0.0
@@ -210,14 +210,15 @@ class HFBackend:
             logits = self.model(full).logits[0].float()
         n = ids.shape[1]
         lp = torch.log_softmax(logits[n - 1: n - 1 + len(label_ids)], dim=-1)
-        return float(sum(lp[i, t] for i, t in enumerate(label_ids)))
+        return float(sum(lp[i, t] for i, t in enumerate(label_ids))), float(lp[0, label_ids[0]])
 
     def run(self, user_text):
         torch = self.torch
         ids = self.encode(user_text)
         n = ids.shape[1]
         if n > MAX_CTX:
-            return "TOO_LONG", float("nan"), float("nan"), len(self.labels["phish"]), len(self.labels["legit"]), n
+            nan = float("nan")
+            return "TOO_LONG", (nan, nan), (nan, nan), len(self.labels["phish"]), len(self.labels["legit"]), n
         with torch.no_grad():
             out = self.model.generate(ids, max_new_tokens=MAX_NEW, do_sample=False)
         raw = self.decode(out[0][n:].tolist()).strip()
@@ -279,7 +280,7 @@ def cmd_run(a):
             w.writeheader()
         for i, (pid, it) in enumerate(todo, 1):
             t = time.perf_counter()
-            raw, lp, ll, nph, nle, ntok = be.run(P.build(pid, it["text"]))
+            raw, (lp, lp1), (ll, ll1), nph, nle, ntok = be.run(P.build(pid, it["text"]))
             lat = time.perf_counter() - t
             pred = parse(raw)
             w.writerow(dict(
@@ -289,6 +290,8 @@ def cmd_run(a):
                 refusal=int(bool(REFUSAL.match(raw))), valid=int(pred is not None),
                 logp_phish=round(lp, 5), logp_legit=round(ll, 5),
                 p_phish="" if math.isnan(lp) else round(softmax2(lp, ll), 5),
+                logp1_phish=round(lp1, 5), logp1_legit=round(ll1, 5),
+                p1_phish="" if math.isnan(lp1) else round(softmax2(lp1, ll1), 5),
                 ntok_phish=nph, ntok_legit=nle, equal_len=int(nph == nle), n_prompt_tokens=ntok,
                 latency_s=round(lat, 3), peak_gib=round(be.peak_gib(), 2),
                 timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds")))
