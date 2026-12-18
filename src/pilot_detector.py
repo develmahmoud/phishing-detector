@@ -73,6 +73,22 @@ class DummyBackend:
         return 0.0
 
 
+def load_with_fallback(classes, mid, args):
+    """Try each loader class in turn. Hub kernels are switched off (triton is not available on Windows);
+    an unrecognised-configuration error moves on to the next class."""
+    last = None
+    for cls in classes:
+        for extra in ({"use_kernels": False}, {}):
+            try:
+                return cls.from_pretrained(mid, **extra, **args)
+            except TypeError as e:      # this transformers version has no use_kernels option
+                last = e
+            except ValueError as e:     # this loader class does not know the model
+                last = e
+                break
+    raise last
+
+
 class HFBackend:
     name = "hf"
 
@@ -86,10 +102,13 @@ class HFBackend:
         self.tok = AutoTokenizer.from_pretrained(mid, revision=rev)
         qc = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
         args = dict(device_map="auto", quantization_config=qc, revision=rev)
-        try:
-            self.model = AutoModelForCausalLM.from_pretrained(mid, use_kernels=False, **args)
-        except TypeError:
-            self.model = AutoModelForCausalLM.from_pretrained(mid, **args)
+        classes = [AutoModelForCausalLM]
+        try:  # text-and-image checkpoints (for example Mistral-Small 3.2) are not accepted by AutoModelForCausalLM
+            from transformers import AutoModelForImageTextToText
+            classes.append(AutoModelForImageTextToText)
+        except ImportError:
+            pass
+        self.model = load_with_fallback(classes, mid, args)
         self.model.eval()
         self.revision = self._find_revision(mid, rev)
         self.labels = {k: self.tok(v, add_special_tokens=False).input_ids for k, v in P.LABELS.items()}
