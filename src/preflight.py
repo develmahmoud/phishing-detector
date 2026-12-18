@@ -37,20 +37,20 @@ def main():
     if not (causal or vl):
         print("PROBLEM: neither loader accepts this model type. Update transformers or change the loader.")
 
-    tok = D.load_tokenizer(mid, spec.get("revision"), spec)
     try:
-        render, source = D.make_renderer(tok, mid, spec.get("revision"))
-        s = render(P.build("P1", "Example email text with a [URL] link."))
+        render, enc, dec, source = D.setup_text_io(spec, mid, spec.get("revision"))
+        ids, text = render(P.build("P1", "Example email text with a [URL] link."))
     except Exception as e:  # noqa: BLE001
-        print("PROBLEM: chat template failed:", repr(e)[:300])
+        print("PROBLEM: chat template failed:", repr(e)[:400])
         return
-    print(f"chat template ok (from the {source}); the prompt starts with {s[:80]!r}")
-    print("and ends with", repr(s[-120:]))
-    ids = {k: tok(v, add_special_tokens=False).input_ids for k, v in P.LABELS.items()}
-    for k, v in ids.items():
-        print(f"label {P.LABELS[k]}: {len(v)} tokens {v} -> {[tok.decode([t]) for t in v]}")
-    print("label lengths equal:", len(ids["phish"]) == len(ids["legit"]))
-    if ids["phish"][0] == ids["legit"][0]:
+    print(f"chat template ok (from {source}); {len(ids)} tokens")
+    print("the prompt starts with", repr(text[:80]))
+    print("and ends with", repr(text[-120:]))
+    lab = {k: enc(v) for k, v in P.LABELS.items()}
+    for k, v in lab.items():
+        print(f"label {P.LABELS[k]}: {len(v)} tokens {v} -> {[dec([t]) for t in v]}")
+    print("label lengths equal:", len(lab["phish"]) == len(lab["legit"]))
+    if lab["phish"][0] == lab["legit"][0]:
         print("NOTE: both labels start with the same token.")
 
 

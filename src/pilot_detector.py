@@ -73,10 +73,38 @@ class DummyBackend:
         return 0.0
 
 
+class MistralCommon:
+    """Official Mistral tokenizer (mistral-common) built from the repo's tekken.json. Used for models whose
+    Hugging Face repo has no chat template (Mistral-Small 3.2). Prompt = one user message, no system message."""
+
+    def __init__(self, mid, rev):
+        from huggingface_hub import hf_hub_download
+        from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+        self.mt = MistralTokenizer.from_file(hf_hub_download(mid, "tekken.json", revision=rev))
+        self.inner = self.mt.instruct_tokenizer.tokenizer
+
+    def render(self, text):
+        from mistral_common.protocol.instruct.messages import UserMessage
+        from mistral_common.protocol.instruct.request import ChatCompletionRequest
+        t = self.mt.encode_chat_completion(ChatCompletionRequest(messages=[UserMessage(content=text)]))
+        return list(t.tokens), t.text
+
+    def encode_label(self, text):
+        return self.inner.encode(text, bos=False, eos=False)
+
+    def decode(self, ids):
+        return self.inner.decode([int(i) for i in ids])
+
+
 def make_renderer(tok, mid, rev):
-    """Return (render, source). render(user_text) gives the prompt string with the official chat template and
-    the generation prompt. Uses the tokenizer's template; if it has none (for example Mistral-Small 3.2),
-    uses the processor's template instead."""
+    """Return (render, source). render(user_text) gives (token id list, prompt text) with the official chat
+    template and the generation prompt. Uses the tokenizer's template; if it has none, uses the processor's."""
+    def finish(fn):
+        def render(text):
+            st = fn(text)
+            return tok(st, add_special_tokens=False).input_ids, st
+        return render
+
     def via_tok(text):
         msgs = [{"role": "user", "content": text}]
         try:
@@ -85,7 +113,7 @@ def make_renderer(tok, mid, rev):
             return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
     try:
         via_tok("test")
-        return via_tok, "tokenizer"
+        return finish(via_tok), "tokenizer"
     except ValueError:
         pass
     from transformers import AutoProcessor
@@ -95,7 +123,18 @@ def make_renderer(tok, mid, rev):
         msgs = [{"role": "user", "content": [{"type": "text", "text": text}]}]
         return proc.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
     via_proc("test")
-    return via_proc, "processor"
+    return finish(via_proc), "processor"
+
+
+def setup_text_io(spec, mid, rev):
+    """Return (render, encode_label, decode, source). Handles the mistral-common route and the HF route."""
+    if spec.get("template") == "mistral-common":
+        mc = MistralCommon(mid, rev)
+        return mc.render, mc.encode_label, mc.decode, "mistral-common (tekken.json, user message only)"
+    tok = load_tokenizer(mid, rev, spec)
+    render, source = make_renderer(tok, mid, rev)
+    return render, (lambda v: tok(v, add_special_tokens=False).input_ids), \
+        (lambda ids: tok.decode(ids, skip_special_tokens=True)), source
 
 
 def load_tokenizer(mid, rev, spec):
@@ -133,8 +172,7 @@ class HFBackend:
         mid = spec.get("fallback_id") if use_fallback and spec.get("fallback_id") else spec["id"]
         rev = spec.get("revision")
         self.model_id = mid
-        self.tok = load_tokenizer(mid, rev, spec)
-        self.render, self.template_source = make_renderer(self.tok, mid, rev)
+        self.render, self.encode_label, self.decode, self.template_source = setup_text_io(spec, mid, rev)
         qc = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
         args = dict(device_map="auto", quantization_config=qc, revision=rev)
         classes = [AutoModelForCausalLM]
@@ -146,7 +184,7 @@ class HFBackend:
         self.model = load_with_fallback(classes, mid, args)
         self.model.eval()
         self.revision = self._find_revision(mid, rev)
-        self.labels = {k: self.tok(v, add_special_tokens=False).input_ids for k, v in P.LABELS.items()}
+        self.labels = {k: self.encode_label(v) for k, v in P.LABELS.items()}
         torch.cuda.reset_peak_memory_stats()
 
     def _find_revision(self, mid, rev):
@@ -162,8 +200,8 @@ class HFBackend:
         return getattr(self.model.config, "_commit_hash", None) or rev or "unknown"
 
     def encode(self, user_text):
-        s = self.render(user_text)
-        return self.tok(s, return_tensors="pt", add_special_tokens=False).input_ids.to(self.model.device)
+        ids, _ = self.render(user_text)
+        return self.torch.tensor([ids], device=self.model.device)
 
     def label_logp(self, ids, label_ids):
         torch = self.torch
@@ -182,7 +220,7 @@ class HFBackend:
             return "TOO_LONG", float("nan"), float("nan"), len(self.labels["phish"]), len(self.labels["legit"]), n
         with torch.no_grad():
             out = self.model.generate(ids, max_new_tokens=MAX_NEW, do_sample=False)
-        raw = self.tok.decode(out[0][n:], skip_special_tokens=True).strip()
+        raw = self.decode(out[0][n:].tolist()).strip()
         lp = self.label_logp(ids, self.labels["phish"])
         ll = self.label_logp(ids, self.labels["legit"])
         return raw, lp, ll, len(self.labels["phish"]), len(self.labels["legit"]), n
