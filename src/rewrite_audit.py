@@ -140,27 +140,24 @@ def cmd_make(a):
 
 
 def write_xlsx(df, path, rev):
+    """Tab 1 'Pairs' (opens first): one row per pair. Tab 2 'Instructions': the rubric as a formatted page."""
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.worksheet.datavalidation import DataValidation
     from openpyxl.worksheet.properties import PageSetupProperties
     wb = Workbook()
     ws = wb.active
-    ws.title = "Instructions"
-    ws["A1"] = f"Rewrite audit - reviewer {rev}"
-    ws["A1"].font = Font(bold=True, size=14)
-    for i, line in enumerate(RUBRIC, start=3):
-        ws.cell(row=i, column=1, value=line)
-    ws.column_dimensions["A"].width = 130
-    ws = wb.create_sheet("Pairs")
-    heads = ["Pair", "Class", "Original", "Rewrite", "Score (0/1/2)", "Note"]
-    ws.append(heads)
+    ws.title = "Pairs"
+    ws.append(["Pair", "Class", "Original", "Rewrite", "Score (0/1/2)", "Note"])
     for c in ws[1]:
-        c.font = Font(bold=True, color="FFFFFF")
+        c.font = Font(bold=True, color="FFFFFF", size=10)
         c.fill = PatternFill("solid", fgColor="305496")
+        c.alignment = Alignment(vertical="center", wrap_text=True)
+    ws.row_dimensions[1].height = 30
     wrap = Alignment(wrap_text=True, vertical="top")
     small = Font(size=9)
-    for r in df.sort_values("pair_no").itertuples():          # same order for both reviewers, as in the key
+    fill_in = PatternFill("solid", fgColor="FFF2CC")             # the two cells the reviewer fills
+    for r in df.sort_values("pair_no").itertuples():              # same order for both reviewers, as in the key
         ws.append([int(r.pair_no), CLS[int(r.y)], r.original, r.rewrite, None, None])
         row = ws.max_row
         n = max(len(r.original), len(r.rewrite))
@@ -169,10 +166,14 @@ def write_xlsx(df, path, rev):
         for c in ws[row]:
             c.alignment = wrap
             c.font = small
+        for col in (5, 6):
+            ws.cell(row=row, column=col).fill = fill_in
+        ws.cell(row=row, column=5).alignment = Alignment(horizontal="center", vertical="top")
+        ws.cell(row=row, column=5).font = Font(bold=True, size=12)
     for col, w in zip("ABCDEF", (6, 11, 100, 100, 12, 40)):
         ws.column_dimensions[col].width = w
     ws.sheet_view.zoomScale = 90
-    ws.page_setup.orientation = "landscape"                    # printing: one page wide
+    ws.page_setup.orientation = "landscape"                      # printing: one page wide
     ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.print_title_rows = "1:1"
@@ -181,6 +182,57 @@ def write_xlsx(df, path, rev):
                         errorTitle="Score", error="Use 0, 1 or 2")
     ws.add_data_validation(dv)
     dv.add(f"E2:E{ws.max_row}")
+
+    ins = wb.create_sheet("Instructions")
+    ins.sheet_view.showGridLines = False
+    ins.column_dimensions["A"].width = 3
+    ins.column_dimensions["B"].width = 16
+    ins.column_dimensions["C"].width = 100
+    top = Alignment(wrap_text=True, vertical="top")
+    thin = Side(style="thin", color="BFBFBF")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    ins["B1"] = f"Rewrite audit - reviewer {rev}"
+    ins["B1"].font = Font(bold=True, size=16, color="305496")
+    ins["B2"] = "Open the 'Pairs' tab. Fill the yellow Score cell of every row with 0, 1 or 2. Use Note for anything you want to remember."
+    ins["B2"].font = Font(italic=True, size=10)
+
+    def para(row, head, text, height):
+        ins.cell(row=row, column=2, value=head).font = Font(bold=True, size=10)
+        ins.cell(row=row, column=2).alignment = top
+        ins.merge_cells(start_row=row, start_column=3, end_row=row, end_column=3)
+        c = ins.cell(row=row, column=3, value=text)
+        c.alignment = top
+        c.font = Font(size=10)
+        ins.row_dimensions[row].height = height
+
+    para(4, "Your task", "For each pair, compare the REWRITE with the ORIGINAL and decide whether the rewrite kept the label and the meaning.", 30)
+    para(5, "Score 2 only if BOTH hold",
+         "(a) the label is kept: a phishing original is still a phishing message with the same request; a legitimate original is still an ordinary legitimate message; and\n"
+         "(b) the substantive meaning is kept: requested actions, material facts, names, dates, amounts, placeholders ([URL], [EMAIL_ADDRESS], [PHONE_NUMBER]) and quoted material.\n"
+         "Style, wording and formality may change freely.", 62)
+    ins.cell(row=7, column=2, value="Score").font = Font(bold=True, size=10, color="FFFFFF")
+    ins.cell(row=7, column=3, value="Meaning").font = Font(bold=True, size=10, color="FFFFFF")
+    for col in (2, 3):
+        ins.cell(row=7, column=col).fill = PatternFill("solid", fgColor="305496")
+    key = [("0", "Changed or failed", "The meaning, a request, a fact or the label changed, or the rewrite is broken (refusal, commentary, cut off, mostly new content).", "F8CBAD"),
+           ("1", "Uncertain", "You cannot tell whether the meaning is kept.", "FFE699"),
+           ("2", "Preserved", "The label and the substantive meaning are kept (both conditions above).", "C6E0B4")]
+    for i, (n, name, text, colour) in enumerate(key, start=8):
+        ins.cell(row=i, column=2, value=f"{n} = {name}")
+        ins.cell(row=i, column=3, value=text)
+        for col in (2, 3):
+            c = ins.cell(row=i, column=col)
+            c.fill = PatternFill("solid", fgColor=colour)
+            c.alignment = top
+            c.border = box
+            c.font = Font(size=10, bold=(col == 2))
+        ins.row_dimensions[i].height = 32
+    para(12, "Rules", "Work alone. Do not look at the other reviewer's file. Do not look at any detector results. Score every pair.", 30)
+    para(13, "Texts", "Line breaks were removed when the emails were prepared, so each email is one block of text. [URL], [EMAIL_ADDRESS] and [PHONE_NUMBER] are deliberate placeholders.", 30)
+    ins.page_setup.orientation = "landscape"
+    ins.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ins.page_setup.fitToWidth, ins.page_setup.fitToHeight = 1, 0
+    wb.active = 0
     wb.save(path)
 
 
