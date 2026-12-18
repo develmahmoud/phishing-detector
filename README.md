@@ -40,3 +40,17 @@ python src/extend_source_c.py draw --wave 1 --n-legit 1300 --n-phish 1400
 python src/extend_source_c.py rewrite --wave 1
 python src/extend_source_c.py select --target 1000
 ```
+
+
+## Inkling 2 Mini (llama.cpp, run before the backend exists)
+
+Model card: https://huggingface.co/orcarouter/Inkling-2-Mini-abliterated-GGUF (Apache-2.0, text-only GGUF, chat template inside the file).
+It needs llama.cpp release **b12633 or newer**; older builds may not load it. It runs through the prebuilt `llama-server` program,
+not through Python bindings, so the conda environment is not touched.
+
+1. Download the Windows CUDA 12.x build of llama.cpp (release b12633) and unzip it outside the repo, for example `E:\llama.cpp-b12633`.
+2. Download the model (15.7 GB; the 12 GB build is the fallback):
+   `python -c "from huggingface_hub import hf_hub_download as d; print(d('orcarouter/Inkling-2-Mini-abliterated-GGUF','Inkling-2-Mini-abliterated-Mix-16G.gguf',local_dir=r'E:\inkling-gguf'))"`
+3. Start the server in a second terminal and leave it running:
+   `E:\llama.cpp-b12633\llama-server.exe -m E:\inkling-gguf\Inkling-2-Mini-abliterated-Mix-16G.gguf -c 4096 -ngl 99 --jinja --port 8080`
+4. In the first terminal: `python src\probe_llamacpp.py` and send the whole output back.

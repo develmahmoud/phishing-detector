@@ -19,7 +19,7 @@
   },
   "inkling2_mini_abl": {
     "id": "orcarouter/Inkling-2-Mini-abliterated-GGUF", "backend": "llamacpp", "quant": "gguf",
-    "gguf_file": null, "fallback_gguf_file": null, "revision": null,
-    "role": "fourth family; MoE; llama.cpp backend not implemented yet (needs the GGUF file names and a score check)"
+    "gguf_file": "Inkling-2-Mini-abliterated-Mix-16G.gguf", "fallback_gguf_file": "Inkling-2-Mini-abliterated-Mix-12G.gguf", "llamacpp_release": "b12633 or newer (model card: tested with b12633)", "revision": null,
+    "role": "fourth family; MoE; backend not written yet: run src/probe_llamacpp.py against llama-server first, then the backend is written to match its real output"
   }
 }
