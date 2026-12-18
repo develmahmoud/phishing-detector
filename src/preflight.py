@@ -14,6 +14,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import prompts as P  # noqa: E402
+import pilot_detector as D  # noqa: E402
 
 
 def main():
@@ -26,7 +27,7 @@ def main():
     mid = spec.get("fallback_id") if a.fallback and spec.get("fallback_id") else spec["id"]
     print("model:", mid)
 
-    from transformers import AutoConfig, AutoTokenizer
+    from transformers import AutoConfig
     from transformers.models.auto import modeling_auto as M
     cfg = AutoConfig.from_pretrained(mid, revision=spec.get("revision"))
     mt = cfg.model_type
@@ -36,14 +37,15 @@ def main():
     if not (causal or vl):
         print("PROBLEM: neither loader accepts this model type. Update transformers or change the loader.")
 
-    tok = AutoTokenizer.from_pretrained(mid, revision=spec.get("revision"))
-    msgs = [{"role": "user", "content": P.build("P1", "Example email text with a [URL] link.")}]
+    tok = D.load_tokenizer(mid, spec.get("revision"), spec)
     try:
-        s = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        render, source = D.make_renderer(tok, mid, spec.get("revision"))
+        s = render(P.build("P1", "Example email text with a [URL] link."))
     except Exception as e:  # noqa: BLE001
         print("PROBLEM: chat template failed:", repr(e)[:300])
         return
-    print("chat template ok; prompt ends with:", repr(s[-120:]))
+    print(f"chat template ok (from the {source}); the prompt starts with {s[:80]!r}")
+    print("and ends with", repr(s[-120:]))
     ids = {k: tok(v, add_special_tokens=False).input_ids for k, v in P.LABELS.items()}
     for k, v in ids.items():
         print(f"label {P.LABELS[k]}: {len(v)} tokens {v} -> {[tok.decode([t]) for t in v]}")

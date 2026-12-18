@@ -73,6 +73,40 @@ class DummyBackend:
         return 0.0
 
 
+def make_renderer(tok, mid, rev):
+    """Return (render, source). render(user_text) gives the prompt string with the official chat template and
+    the generation prompt. Uses the tokenizer's template; if it has none (for example Mistral-Small 3.2),
+    uses the processor's template instead."""
+    def via_tok(text):
+        msgs = [{"role": "user", "content": text}]
+        try:
+            return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        except TypeError:
+            return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+    try:
+        via_tok("test")
+        return via_tok, "tokenizer"
+    except ValueError:
+        pass
+    from transformers import AutoProcessor
+    proc = AutoProcessor.from_pretrained(mid, revision=rev)
+
+    def via_proc(text):
+        msgs = [{"role": "user", "content": [{"type": "text", "text": text}]}]
+        return proc.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+    via_proc("test")
+    return via_proc, "processor"
+
+
+def load_tokenizer(mid, rev, spec):
+    from transformers import AutoTokenizer
+    kw = spec.get("tokenizer_kwargs", {})
+    try:
+        return AutoTokenizer.from_pretrained(mid, revision=rev, **kw)
+    except TypeError:
+        return AutoTokenizer.from_pretrained(mid, revision=rev)
+
+
 def load_with_fallback(classes, mid, args):
     """Try each loader class in turn. Hub kernels are switched off (triton is not available on Windows);
     an unrecognised-configuration error moves on to the next class."""
@@ -99,7 +133,8 @@ class HFBackend:
         mid = spec.get("fallback_id") if use_fallback and spec.get("fallback_id") else spec["id"]
         rev = spec.get("revision")
         self.model_id = mid
-        self.tok = AutoTokenizer.from_pretrained(mid, revision=rev)
+        self.tok = load_tokenizer(mid, rev, spec)
+        self.render, self.template_source = make_renderer(self.tok, mid, rev)
         qc = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
         args = dict(device_map="auto", quantization_config=qc, revision=rev)
         classes = [AutoModelForCausalLM]
@@ -127,11 +162,7 @@ class HFBackend:
         return getattr(self.model.config, "_commit_hash", None) or rev or "unknown"
 
     def encode(self, user_text):
-        msgs = [{"role": "user", "content": user_text}]
-        try:
-            s = self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-        except TypeError:
-            s = self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        s = self.render(user_text)
         return self.tok(s, return_tensors="pt", add_special_tokens=False).input_ids.to(self.model.device)
 
     def label_logp(self, ids, label_ids):
@@ -201,7 +232,8 @@ def cmd_run(a):
     be = make_backend(kind, spec, a.fallback)
     mid = getattr(be, "model_id", spec["id"])
     log(f"pilot {a.model} start | run {run_id} | {mid} | backend {kind} | revision {be.revision} | "
-        f"prompts {','.join(pids)} | {len(todo)} calls | max_new {MAX_NEW}, ctx limit {MAX_CTX}")
+        f"prompts {','.join(pids)} | {len(todo)} calls | max_new {MAX_NEW}, ctx limit {MAX_CTX} | "
+        f"chat template from {getattr(be, 'template_source', 'n/a')}")
     new_file = not os.path.exists(out)
     with open(out, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)

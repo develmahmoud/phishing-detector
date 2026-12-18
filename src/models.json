@@ -14,6 +14,7 @@
   },
   "mistral_small_32": {
     "id": "mistralai/Mistral-Small-3.2-24B-Instruct-2506", "backend": "hf", "quant": "nf4", "revision": null,
+    "tokenizer_kwargs": {"fix_mistral_regex": true},
     "role": "third family; shares a family with the rewriter"
   },
   "inkling2_mini_abl": {
