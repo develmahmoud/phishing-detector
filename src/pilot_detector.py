@@ -73,6 +73,121 @@ class DummyBackend:
         return 0.0
 
 
+class LlamaCppBackend:
+    """llama.cpp llama-server over HTTP (Inkling 2 Mini GGUF). Start the server first (README).
+
+    Verified against the real server (probe 2, build b12633):
+    - the server's own chat template (/apply-template, reasoning_effort from models.json) builds the prompt;
+    - with reasoning_effort=none the model STILL opens a thinking block, so the answer block is opened for it:
+      the text '<|message_model|><|content_text|>' is appended (prefill). This is a model-specific difference
+      from the other four checkpoints and is logged (deviation);
+    - generation is greedy (temperature 0, top_k 1, max 8 new tokens), prompt cache off;
+    - scores: only the first label token is scored (log-probability of its first token, read from the server's
+      top-20 list). The teacher-forced sum over all label tokens is NOT available over HTTP, so the sum
+      columns hold the same first-token values (PHISHING and LEGITIMATE have 3 and 4 tokens here);
+    - if a label's first token is outside the top 20, its score is set to the lowest listed value, which is
+      an upper bound; the number of such cases is logged.
+    Proxy settings are ignored on purpose: the server is on this machine.
+    """
+    name = "llamacpp"
+    PREFILL = "<|message_model|><|content_text|>"
+    N_PROBS = 20
+
+    def __init__(self, spec, use_fallback=False):
+        import urllib.request
+        self.spec = spec
+        self.base = f"http://127.0.0.1:{os.environ.get('LLAMA_PORT', spec.get('port', 8080))}"
+        self.effort = spec.get("reasoning_effort", "none")
+        self.prefill = spec.get("prefill", self.PREFILL)
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            self.get("/health")
+        except Exception as e:  # noqa: BLE001
+            sys.exit(f"Cannot reach llama-server on {self.base} ({e!r}). Start it first (see README, Inkling 2 Mini).")
+        props = self.get("/props")
+        path = props.get("model_path", "")
+        self.gguf = os.path.basename(path.replace("\\", "/"))
+        want = (spec.get("gguf_file"), spec.get("fallback_gguf_file"))
+        if self.gguf not in want:
+            print(f"WARNING: server is running '{self.gguf}', expected one of {want}")
+        size = os.path.getsize(path) if os.path.exists(path) else 0
+        self.model_id = f"{spec['id']}/{self.gguf}"
+        hub = "unknown"
+        try:
+            from huggingface_hub import HfApi
+            hub = HfApi().model_info(spec["id"]).sha
+        except Exception:  # noqa: BLE001
+            pass
+        self.revision = (f"{hub}; llama.cpp {props.get('build_info', '?')}; {self.gguf} {size / 1e9:.2f} GB; "
+                         f"reasoning_effort={self.effort} + answer-block prefill")
+        self.template_source = "llama-server /apply-template (--jinja) + answer-block prefill " + self.prefill
+        self.labels = {k: self.post("/tokenize", {"content": P.LABELS[k], "add_special": False})["tokens"]
+                       for k in ("phish", "legit")}
+        self.first = {k: v[0] for k, v in self.labels.items()}
+        self.n_floor = 0
+        self.peak = 0.0
+
+    def _open(self, path, body=None, timeout=600):
+        import urllib.request
+        req = urllib.request.Request(self.base + path, data=None if body is None else json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with self.opener.open(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+
+    def get(self, path):
+        return self._open(path)
+
+    def post(self, path, body):
+        for attempt in range(3):
+            try:
+                return self._open(path, body)
+            except Exception:  # noqa: BLE001
+                if attempt == 2:
+                    raise
+                time.sleep(2)
+
+    def run(self, user_text):
+        nan = float("nan")
+        prompt = self.post("/apply-template", {"messages": [{"role": "user", "content": user_text}],
+                                               "chat_template_kwargs": {"reasoning_effort": self.effort}})["prompt"]
+        prompt += self.prefill
+        try:
+            r = self.post("/completion", {"prompt": prompt, "n_predict": MAX_NEW, "temperature": 0, "top_k": 1,
+                                          "n_probs": self.N_PROBS, "cache_prompt": False})
+        except Exception as e:  # noqa: BLE001
+            if "400" in repr(e) or "500" in repr(e):    # prompt does not fit the server's context
+                return "TOO_LONG", (nan, nan), (nan, nan), len(self.labels["phish"]), len(self.labels["legit"]), -1
+            raise
+        n = r.get("tokens_evaluated", -1)
+        nph, nle = len(self.labels["phish"]), len(self.labels["legit"])
+        if r.get("truncated") or n > MAX_CTX:
+            return "TOO_LONG", (nan, nan), (nan, nan), nph, nle, n
+        raw = (r.get("content") or "").strip()
+        probs = r.get("completion_probabilities") or []
+        alts = (probs[0].get("top_logprobs") or []) if probs else []
+        by_id = {t["id"]: t["logprob"] for t in alts if t.get("logprob") is not None}
+        floor = min(by_id.values()) if by_id else nan
+        lp = {}
+        for k in ("phish", "legit"):
+            if self.first[k] in by_id:
+                lp[k] = by_id[self.first[k]]
+            else:
+                lp[k] = floor
+                self.n_floor += 1
+        return raw, (lp["phish"], lp["phish"]), (lp["legit"], lp["legit"]), nph, nle, n
+
+    def peak_gib(self):
+        """Memory used on the whole GPU (nvidia-smi), maximum seen so far. Includes desktop apps (about 1.3 GiB)."""
+        import subprocess
+        try:
+            out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                                 capture_output=True, text=True, timeout=10).stdout.split()[0]
+            self.peak = max(self.peak, float(out) / 1024)
+        except Exception:  # noqa: BLE001
+            pass
+        return self.peak
+
+
 class MistralCommon:
     """Official Mistral tokenizer (mistral-common) built from the repo's tekken.json. Used for models whose
     Hugging Face repo has no chat template (Mistral-Small 3.2). Prompt = one user message, no system message."""
@@ -235,8 +350,9 @@ def make_backend(kind, spec, fallback):
         return DummyBackend(spec)
     if kind == "hf":
         return HFBackend(spec, use_fallback=fallback)
-    sys.exit(f"Backend '{kind}' is not implemented yet. Inkling 2 Mini needs the llama.cpp backend "
-             "(GGUF file names and a score-extraction check first).")
+    if kind == "llamacpp":
+        return LlamaCppBackend(spec, use_fallback=fallback)
+    sys.exit(f"Unknown backend '{kind}'.")
 
 
 # ----------------------------------------------------------------------- run
