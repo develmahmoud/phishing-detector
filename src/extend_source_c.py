@@ -220,6 +220,17 @@ def tidy(raw, original):
     return re.sub(r"\s+", " ", " ".join(lines)).strip(), removed
 
 
+BRACKET = re.compile(r"\[[^\[\]]{3,}\]")
+
+
+def added_brackets(original, text):
+    """Bracketed strings in the rewrite that are not in the original (placeholder tokens excluded)."""
+    skip = {p.lower() for p in PH}
+    norm = lambda m: re.sub(r"\s+", " ", m).strip().lower()
+    have = {norm(m) for m in BRACKET.findall(original)}
+    return [m for m in BRACKET.findall(text) if norm(m) not in skip and norm(m) not in have]
+
+
 def check(original, text):
     flags, notes = [], []
     if REFUSAL_START.match(text[:120]): flags.append("refusal")
@@ -227,6 +238,9 @@ def check(original, text):
     if original.count("[URL]") != text.count("[URL]"): flags.append("url count changed")
     if any(text.count(p) > original.count(p) for p in PH[1:]): flags.append("placeholders added")
     if any(text.count(p) < original.count(p) for p in PH[1:]): notes.append("placeholders dropped")
+    # rule v4: no bracketed text that the original does not contain (invented fill-in fields,
+    # "[... omitted for brevity]", rewriter notes). The three placeholder tokens are handled above.
+    if added_brackets(original, text): flags.append("bracket added")
     r = len(text) / max(len(original), 1)
     if r < 0.3 or r > 3: flags.append("length ratio")
     if len(original.split()) < 30: notes.append("short original")
@@ -265,6 +279,22 @@ def cmd_select(a):
     C["flags"] = [";".join(f) for f, _ in c]
     C["notes"] = [";".join(n) for _, n in c]
     C["ok"] = [f == "" for f in C["flags"]]
+    # rule v4b: no identical original or identical rewrite twice in the pool, and no rewrite identical
+    # to a pilot email (the pilot belongs to development data)
+    nz = lambda t: re.sub(r"\s+", " ", str(t)).strip().lower()
+    C["_no"], C["_nc"] = C.text.map(nz), C.text_c.map(nz)
+    C = C.sort_values("base_id").reset_index(drop=True)
+    pilot_path = os.path.join(CLEAN, "pilot_set.csv")
+    pilot = set(pd.read_csv(pilot_path).text.map(nz)) if os.path.exists(pilot_path) else set()
+    dup_o = C.duplicated("_no", keep="first")
+    dup_c = C.duplicated("_nc", keep="first")
+    in_p = C._nc.isin(pilot) | C._no.isin(pilot)
+    C.loc[dup_o, "flags"] = C.flags.where(~dup_o, C.flags + ";duplicate original").str.strip(";")
+    C.loc[dup_c, "flags"] = C.flags.where(~dup_c, C.flags + ";duplicate rewrite").str.strip(";")
+    C.loc[in_p, "flags"] = C.flags.where(~in_p, C.flags + ";in pilot set").str.strip(";")
+    C["ok"] = C.flags == ""
+    print("rule v4 exclusions:", {"bracket added": int(C.flags.str.contains("bracket added").sum()),
+          "duplicate original": int(dup_o.sum()), "duplicate rewrite": int(dup_c.sum()), "in pilot": int(in_p.sum())})
     S = C[C.ok]
     passed, total = S.groupby("y").size(), C.groupby("y").size()
     print("passed checks:", passed.to_dict(), "of", total.to_dict())
