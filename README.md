@@ -87,3 +87,14 @@ python src\rewrite_audit.py kappa      # agreement, and audit_adjudication.csv w
 # settle each disagreement: fill the column final (0, 1 or 2) and a short reason
 python src\rewrite_audit.py final      # acceptable share per class against the 95% target
 ```
+
+## Leakage check and test-pool freeze
+
+Run after the rewrite audit has passed. Needs `pip install scikit-learn`. Looks in `PHISHING_ROOT\data_clean`.
+
+```
+python src\freeze_test_pool.py check     # exact and near-duplicate overlap, shape, A-C pairing; writes protocol\leakage_report.txt
+python src\freeze_test_pool.py freeze    # same checks, then protocol\test_pool_manifest.json with SHA-256 hashes
+python src\freeze_test_pool.py verify    # later: have the frozen files changed?
+```
+`freeze` refuses when a test email also appears in a development or training file. Near duplicates are only reported.
