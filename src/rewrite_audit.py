@@ -135,8 +135,7 @@ def cmd_make(a):
     key["class"] = key.y.map(CLS)
     key.to_csv(os.path.join(AUD, "audit_key.csv"), index=False)
     for rev in (1, 2):
-        order = s.sample(frac=1, random_state=a.seed + rev)
-        write_xlsx(order, os.path.join(AUD, f"audit_reviewer{rev}.xlsx"), rev)
+        write_xlsx(s, os.path.join(AUD, f"audit_reviewer{rev}.xlsx"), rev)
     print(f"written to {AUD}: audit_key.csv, audit_reviewer1.xlsx, audit_reviewer2.xlsx ({len(s)} pairs each)")
 
 
@@ -144,6 +143,7 @@ def write_xlsx(df, path, rev):
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.worksheet.properties import PageSetupProperties
     wb = Workbook()
     ws = wb.active
     ws.title = "Instructions"
@@ -159,15 +159,23 @@ def write_xlsx(df, path, rev):
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="305496")
     wrap = Alignment(wrap_text=True, vertical="top")
-    for r in df.itertuples():
+    small = Font(size=9)
+    for r in df.sort_values("pair_no").itertuples():          # same order for both reviewers, as in the key
         ws.append([int(r.pair_no), CLS[int(r.y)], r.original, r.rewrite, None, None])
         row = ws.max_row
         n = max(len(r.original), len(r.rewrite))
-        ws.row_dimensions[row].height = min(409, max(60, 15 * (n // 75 + 1)))
+        # Excel allows at most 409 pt per row; at width 100 and 9 pt about 115 characters fit on a line
+        ws.row_dimensions[row].height = min(409, max(45, 12 * (-(-n // 115)) + 12))
         for c in ws[row]:
             c.alignment = wrap
-    for col, w in zip("ABCDEF", (7, 12, 75, 75, 14, 40)):
+            c.font = small
+    for col, w in zip("ABCDEF", (6, 11, 100, 100, 12, 40)):
         ws.column_dimensions[col].width = w
+    ws.sheet_view.zoomScale = 90
+    ws.page_setup.orientation = "landscape"                    # printing: one page wide
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.print_title_rows = "1:1"
     ws.freeze_panes = "A2"
     dv = DataValidation(type="list", formula1='"0,1,2"', allow_blank=True, showErrorMessage=True,
                         errorTitle="Score", error="Use 0, 1 or 2")
