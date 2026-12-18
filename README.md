@@ -71,3 +71,19 @@ python src\extend_source_b.py --raw E:\phishing-study\data_raw\ephishllm\ephishL
 Writes `data_clean\source_B_final_v2.csv` (2,000 test emails), `data_clean\dev_B_pool.csv` (1,000 development emails)
 and `protocol\source_B_v2_report.txt`. The script stops with a message if the first 500 per class do not match
 `source_B.csv`. No GPU needed; it takes about a minute.
+
+## Rewrite audit (100 pairs per class, two reviewers)
+
+Needs `pip install openpyxl`. Files go to `PHISHING_ROOT\audit\` (outside the repository; they contain emails).
+
+```
+$env:PHISHING_ROOT = "E:\phishing-study"
+python src\rewrite_audit.py make --a data_clean\source_A_final_v2.csv --c data_clean\source_C_final_v2.csv --quote-flags data_clean\pairs_quote_flags_v2.csv
+```
+Give `audit_reviewer1.xlsx` and `audit_reviewer2.xlsx` to two different people. Each fills the Score column (0, 1 or 2) alone.
+Keep `audit_key.csv` to yourself. Then:
+```
+python src\rewrite_audit.py kappa      # agreement, and audit_adjudication.csv with the disagreements
+# settle each disagreement: fill the column final (0, 1 or 2) and a short reason
+python src\rewrite_audit.py final      # acceptable share per class against the 95% target
+```
