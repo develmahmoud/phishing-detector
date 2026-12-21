@@ -40,7 +40,7 @@ def _latest_pool():
 
 
 OTHER = {"dev_B": "dev_B_pool.csv", "dev_AC_base": "dev_c_base.csv", "pilot": "pilot_set.csv",
-         "A_pool": _latest_pool(), "train_B": "train_B_pool.csv",
+         "train_B": "train_B_pool.csv",
          "part_dev_fit": "partitions/dev_fit.csv", "part_dev_threshold": "partitions/dev_threshold.csv",
          "part_train": "partitions/train.csv"}
 THR = 0.9
