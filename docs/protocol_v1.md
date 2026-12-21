@@ -1,3 +1,5 @@
+> SUPERSEDED on 2026-12-21 by protocol_v2.md (supervisor's feedback, rule v4, deviations 16 to 29). Kept for the record; use protocol_v2.md.
+
 # Protocol v1 (with deviations to 2026-12-17)
 
 Project: Evaluating Prompt Sensitivity and Cross-Source Robustness in Text-Only LLM-Based Phishing Email Detection
