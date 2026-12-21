@@ -145,6 +145,8 @@ def cmd_rewrite(a):
     if not a.file:
         check_mode(a)
     label = os.path.splitext(os.path.basename(a.file))[0] if a.file else ("dev" if a.dev else f"wave {a.wave}")
+    if a.sample is not None:
+        label += f"_s{a.sample}"
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     import transformers
@@ -173,14 +175,20 @@ def cmd_rewrite(a):
                                          add_generation_prompt=True) for p in prompts]
         inputs = tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
         with torch.no_grad():
-            out = model.generate(**inputs, max_new_tokens=max_new, do_sample=False, pad_token_id=tok.pad_token_id)
+            if a.sample is None:
+                out = model.generate(**inputs, max_new_tokens=max_new, do_sample=False, pad_token_id=tok.pad_token_id)
+            else:   # development retries only: sampled, seeded (temperature 0.7, top-p 0.95)
+                out = model.generate(**inputs, max_new_tokens=max_new, do_sample=True, temperature=0.7, top_p=0.95,
+                                     pad_token_id=tok.pad_token_id)
         return [tok.decode(o[inputs.input_ids.shape[1]:], skip_special_tokens=True).strip() for o in out]
 
     src = a.file or os.path.join(CLEAN, DEV_BASE if a.dev else f"source_A_extra_base_w{a.wave}.csv")
     df = pd.read_csv(src)
     df["base_id"] = df.base_id.astype(int)
     os.makedirs(OUTD, exist_ok=True)
-    out_path = os.path.join(OUTD, f"rewrites_{label}.csv" if a.file else (DEV_REWRITES if a.dev else f"rewrites_extra_w{a.wave}.csv"))
+    out_path = os.path.join(OUTD, f"rewrites_{label}.csv" if (a.file or a.sample is not None) else (DEV_REWRITES if a.dev else f"rewrites_extra_w{a.wave}.csv"))
+    if a.sample is not None:
+        torch.manual_seed(a.sample)
     start = time.time()
     log(f"{label} rewrite run | {len(df)} emails | max {MAX_NEW} new tokens | resumable")
     res = run_fallback(df, lambda t: REWRITE.replace("{email}", t), out_path, ask,
@@ -380,6 +388,8 @@ def main():
     r = sub.add_parser("rewrite"); r.add_argument("--wave", type=int, default=None)
     r.add_argument("--file", help="rewrite the emails of any csv with columns base_id,text (output outputs/rewrites_<name>.csv)")
     r.add_argument("--dev", action="store_true")
+    r.add_argument("--sample", type=int, default=None,
+                   help="sampled decoding with this seed (development retries only; test rewrites are greedy)")
     s = sub.add_parser("select"); s.add_argument("--target", type=int, default=1000)
     a = p.parse_args()
     {"draw": cmd_draw, "rewrite": cmd_rewrite, "select": cmd_select}[a.cmd](a)
