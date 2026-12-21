@@ -32,8 +32,17 @@ CLEAN = os.path.join(ROOT, "data_clean")
 PROT = os.path.join(ROOT, "protocol")
 TEST = {"A": "source_A_final_v2.csv", "B": "source_B_final_v2.csv", "C": "source_C_final_v2.csv", "D": "source_D_final.csv"}
 # development and training files; a missing file is reported and skipped
+def _latest_pool():
+    import glob
+    w = sorted(glob.glob(os.path.join(CLEAN, "baseline_train_after_w*.csv")),
+               key=lambda q: int(re.search(r"after_w(\d+)", q).group(1)))
+    return os.path.basename(w[-1]) if w else "baseline_train_after_w2.csv"
+
+
 OTHER = {"dev_B": "dev_B_pool.csv", "dev_AC_base": "dev_c_base.csv", "pilot": "pilot_set.csv",
-         "baseline_train": "baseline_train_after_w2.csv"}
+         "A_pool": _latest_pool(), "train_B": "train_B_pool.csv",
+         "part_dev_fit": "partitions/dev_fit.csv", "part_dev_threshold": "partitions/dev_threshold.csv",
+         "part_train": "partitions/train.csv"}
 THR = 0.9
 
 

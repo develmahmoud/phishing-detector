@@ -142,8 +142,9 @@ def run_fallback(df, make_prompt, out_path, ask, oom_exc, on_oom=None, max_new=M
 
 
 def cmd_rewrite(a):
-    check_mode(a)
-    label = "dev" if a.dev else f"wave {a.wave}"
+    if not a.file:
+        check_mode(a)
+    label = os.path.splitext(os.path.basename(a.file))[0] if a.file else ("dev" if a.dev else f"wave {a.wave}")
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     import transformers
@@ -175,11 +176,11 @@ def cmd_rewrite(a):
             out = model.generate(**inputs, max_new_tokens=max_new, do_sample=False, pad_token_id=tok.pad_token_id)
         return [tok.decode(o[inputs.input_ids.shape[1]:], skip_special_tokens=True).strip() for o in out]
 
-    src = os.path.join(CLEAN, DEV_BASE if a.dev else f"source_A_extra_base_w{a.wave}.csv")
+    src = a.file or os.path.join(CLEAN, DEV_BASE if a.dev else f"source_A_extra_base_w{a.wave}.csv")
     df = pd.read_csv(src)
     df["base_id"] = df.base_id.astype(int)
     os.makedirs(OUTD, exist_ok=True)
-    out_path = os.path.join(OUTD, DEV_REWRITES if a.dev else f"rewrites_extra_w{a.wave}.csv")
+    out_path = os.path.join(OUTD, f"rewrites_{label}.csv" if a.file else (DEV_REWRITES if a.dev else f"rewrites_extra_w{a.wave}.csv"))
     start = time.time()
     log(f"{label} rewrite run | {len(df)} emails | max {MAX_NEW} new tokens | resumable")
     res = run_fallback(df, lambda t: REWRITE.replace("{email}", t), out_path, ask,
@@ -377,6 +378,7 @@ def main():
     d.add_argument("--dev", action="store_true", help="draw development emails for pilots (kept out of the test pool)")
     d.add_argument("--n-legit", type=int, default=1300); d.add_argument("--n-phish", type=int, default=1400)
     r = sub.add_parser("rewrite"); r.add_argument("--wave", type=int, default=None)
+    r.add_argument("--file", help="rewrite the emails of any csv with columns base_id,text (output outputs/rewrites_<name>.csv)")
     r.add_argument("--dev", action="store_true")
     s = sub.add_parser("select"); s.add_argument("--target", type=int, default=1000)
     a = p.parse_args()
