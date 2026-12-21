@@ -98,3 +98,14 @@ python src\freeze_test_pool.py freeze    # same checks, then protocol\test_pool_
 python src\freeze_test_pool.py verify    # later: have the frozen files changed?
 ```
 `freeze` refuses when a test email also appears in a development or training file. Near duplicates are only reported.
+
+## Full test run
+
+Only after the rewrite audit, `freeze_test_pool.py freeze` and the prompt freeze:
+```
+python src\run_test.py freeze-prompts          # once; records the six prompt hashes
+python src\run_test.py run --model mistral_small_32   # resumable; refuses if the pool or prompts changed
+python src\run_test.py status                  # progress and hours left per checkpoint
+python src\pilot_detector.py summary --file outputs\test_mistral_small_32.csv
+```
+The Inkling server must be running for `inkling2_mini_abl` (see the Inkling setup section).
