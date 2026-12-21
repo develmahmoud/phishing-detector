@@ -196,6 +196,11 @@ def main():
 
     test.to_csv(os.path.join(a.out_dir, "source_B_final_v2.csv"), index=False)
     dev.to_csv(os.path.join(a.out_dir, "dev_B_pool.csv"), index=False)
+    # leftover emails (rows 1500 onward per class): training data for baselines, never used as test or development
+    left = pd.concat([pools[y].iloc[N_V1 + N_DEV + N_ADD:].assign(y=y, pool_row=lambda d: range(N_V1 + N_DEV + N_ADD, N_V1 + N_DEV + N_ADD + len(d)))
+                      for y in (0, 1)], ignore_index=True)
+    left[["text", "y", "pool_row"]].to_csv(os.path.join(a.out_dir, "train_B_pool.csv"), index=False)
+    report.append(f"train_B_pool.csv (leftover, rows 1500 onward): {left.groupby('y').size().to_dict()}")
     pd.DataFrame(LOG).to_csv(os.path.join(PROT, "data_provenance_B_v2.csv"), index=False)
     with open(os.path.join(PROT, "source_B_v2_report.txt"), "w") as f:
         f.write("\n".join(report) + "\n")

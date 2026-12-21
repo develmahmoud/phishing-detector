@@ -117,3 +117,9 @@ python src\memory_check.py --model gemma4_31b      # longest dev emails + 3,000-
 python src\run_test.py plan                        # priority order and estimated hours
 python src\run_test.py run --model qwen35_27b --sources A,C
 ```
+
+## Partitions and selection bias
+```
+python src\selection_bias.py          # accepted vs rejected rewrites; writes outputs\selection_bias_report.txt
+python src\make_partitions.py         # cluster-disjoint dev-fit, dev-threshold, train; test_clusters.csv for the cluster bootstrap
+```
