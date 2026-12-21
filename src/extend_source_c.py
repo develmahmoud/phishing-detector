@@ -286,14 +286,17 @@ def cmd_select(a):
     C = C.sort_values("base_id").reset_index(drop=True)
     pilot_path = os.path.join(CLEAN, "pilot_set.csv")
     pilot = set(pd.read_csv(pilot_path).text.map(nz)) if os.path.exists(pilot_path) else set()
-    dup_o = C.duplicated("_no", keep="first")
-    dup_c = C.duplicated("_nc", keep="first")
+    # a duplicate only counts against a pair if the earlier copy itself passed the other checks
+    dup_o = pd.Series(False, index=C.index)
+    dup_o[C.ok] = C[C.ok].duplicated("_no", keep="first")
+    dup_c = pd.Series(False, index=C.index)
+    left = C.ok & ~dup_o
+    dup_c[left] = C[left].duplicated("_nc", keep="first")
     in_p = C._nc.isin(pilot) | C._no.isin(pilot)
-    C.loc[dup_o, "flags"] = C.flags.where(~dup_o, C.flags + ";duplicate original").str.strip(";")
-    C.loc[dup_c, "flags"] = C.flags.where(~dup_c, C.flags + ";duplicate rewrite").str.strip(";")
-    C.loc[in_p, "flags"] = C.flags.where(~in_p, C.flags + ";in pilot set").str.strip(";")
-    C["ok"] = C.flags == ""
-    print("rule v4 exclusions:", {"bracket added": int(C.flags.str.contains("bracket added").sum()),
+    for mask, why in ((dup_o, "duplicate original"), (dup_c, "duplicate rewrite"), (in_p, "in pilot set")):
+        C.loc[mask, "flags"] = [(f + ";" + why).strip(";") for f in C.loc[mask, "flags"]]
+    C["ok"] = C["flags"] == ""
+    print("rule v4 exclusions:", {"bracket added": int(C["flags"].str.contains("bracket added").sum()),
           "duplicate original": int(dup_o.sum()), "duplicate rewrite": int(dup_c.sum()), "in pilot": int(in_p.sum())})
     S = C[C.ok]
     passed, total = S.groupby("y").size(), C.groupby("y").size()
