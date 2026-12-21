@@ -33,7 +33,7 @@ MAX_CTX = 4096
 REFUSAL = re.compile(r"(?i)^\s*(i'?m sorry|sorry|i cannot|i can'?t|i won'?t|i am unable|i am not able|as an ai)\b")
 FIELDS = ["run_id", "model_key", "model_id", "revision", "backend", "source", "id", "y", "prompt_id", "prompt_family",
           "prompt_hash", "raw", "pred", "refusal", "valid", "logp_phish", "logp_legit", "p_phish", "logp1_phish", "logp1_legit", "p1_phish", "ntok_phish",
-          "ntok_legit", "equal_len", "n_prompt_tokens", "latency_s", "peak_gib", "timestamp"]
+          "ntok_legit", "equal_len", "score_missing", "n_prompt_tokens", "latency_s", "peak_gib", "timestamp"]
 
 
 def log(msg):
@@ -85,13 +85,15 @@ class LlamaCppBackend:
     - scores: only the first label token is scored (log-probability of its first token, read from the server's
       top-20 list). The teacher-forced sum over all label tokens is NOT available over HTTP, so the sum
       columns hold the same first-token values (PHISHING and LEGITIMATE have 3 and 4 tokens here);
-    - if a label's first token is outside the top 20, its score is set to the lowest listed value, which is
-      an upper bound; the number of such cases is logged.
+    - the server returns its top N_PROBS (100) first-token log-probabilities. If a label's first token is
+      not in that list, its score is recorded as MISSING (NaN, never a substitute value), the row is flagged
+      (score_missing = 1), and the count is logged. A row with a missing score has no probability and must be
+      treated as invalid/missing in risk calibration (PSARC sends it to Review).
     Proxy settings are ignored on purpose: the server is on this machine.
     """
     name = "llamacpp"
     PREFILL = "<|message_model|><|content_text|>"
-    N_PROBS = 20
+    N_PROBS = 100
 
     def __init__(self, spec, use_fallback=False):
         import urllib.request
@@ -166,14 +168,13 @@ class LlamaCppBackend:
         probs = r.get("completion_probabilities") or []
         alts = (probs[0].get("top_logprobs") or []) if probs else []
         by_id = {t["id"]: t["logprob"] for t in alts if t.get("logprob") is not None}
-        floor = min(by_id.values()) if by_id else nan
         lp = {}
         for k in ("phish", "legit"):
             if self.first[k] in by_id:
                 lp[k] = by_id[self.first[k]]
             else:
-                lp[k] = floor
-                self.n_floor += 1
+                lp[k] = nan                      # recorded as missing, not replaced by a lowest-value stand-in
+                self.n_floor += 1                # (name kept: number of missing label scores)
         return raw, (lp["phish"], lp["phish"]), (lp["legit"], lp["legit"]), nph, nle, n
 
     def peak_gib(self):
@@ -390,6 +391,7 @@ def cmd_run(a):
         f"prompts {','.join(pids)} | {len(todo)} calls | max_new {MAX_NEW}, ctx limit {MAX_CTX} | "
         f"chat template from {getattr(be, 'template_source', 'n/a')}")
     new_file = not os.path.exists(out)
+    miss = 0
     with open(out, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         if new_file:
@@ -405,18 +407,20 @@ def cmd_run(a):
                 prompt_hash=P.prompt_hash(pid), raw=raw.replace("\n", "\\n"), pred="" if pred is None else pred,
                 refusal=int(bool(REFUSAL.match(raw))), valid=int(pred is not None),
                 logp_phish=round(lp, 5), logp_legit=round(ll, 5),
-                p_phish="" if math.isnan(lp) else round(softmax2(lp, ll), 5),
+                p_phish="" if (math.isnan(lp) or math.isnan(ll)) else round(softmax2(lp, ll), 5),
                 logp1_phish=round(lp1, 5), logp1_legit=round(ll1, 5),
-                p1_phish="" if math.isnan(lp1) else round(softmax2(lp1, ll1), 5),
-                ntok_phish=nph, ntok_legit=nle, equal_len=int(nph == nle), n_prompt_tokens=ntok,
+                p1_phish="" if (math.isnan(lp1) or math.isnan(ll1)) else round(softmax2(lp1, ll1), 5),
+                ntok_phish=nph, ntok_legit=nle, equal_len=int(nph == nle),
+                score_missing=int(math.isnan(lp1) or math.isnan(ll1)), n_prompt_tokens=ntok,
                 latency_s=round(lat, 3), peak_gib=round(be.peak_gib(), 2),
                 timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds")))
             f.flush()
+            miss += int(math.isnan(lp1) or math.isnan(ll1))
             if i % 50 == 0:
                 print(f"  {i}/{len(todo)}", flush=True)
     log(f"pilot {a.model} finished | {len(todo)} calls | {round((time.time() - t0) / 60, 1)} min | "
-        f"peak {round(be.peak_gib(), 1)} GiB | {out}")
-    print("finished;", out)
+        f"peak {round(be.peak_gib(), 1)} GiB | label scores missing {miss} | {out}")
+    print("finished;", out, "| calls with a missing label score:", miss)
 
 
 # ------------------------------------------------------------------- summary
@@ -428,6 +432,8 @@ def cmd_summary(a):
     print(f"rows {len(d)} | model {d.model_id.iloc[0]} | revision {d.revision.iloc[0]}")
     print(f"label token lengths equal in {d.equal_len.mean():.1%} of rows | "
           f"label lengths: phishing {d.ntok_phish.iloc[0]}, legitimate {d.ntok_legit.iloc[0]}")
+    if "score_missing" in d.columns:
+        print(f"label scores missing in {int(d.score_missing.sum())} of {len(d)} calls ({d.score_missing.mean():.2%})")
     print(f"mean latency {d.latency_s.mean():.2f} s | peak GPU memory {d.peak_gib.max():.1f} GiB | "
           f"longest prompt {d.n_prompt_tokens.max()} tokens\n")
     g = d.groupby(["prompt_id", "source"])
