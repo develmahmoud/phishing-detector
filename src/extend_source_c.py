@@ -197,6 +197,32 @@ PREAMBLE = re.compile(r"(?i)^(here is|here's|sure[,!]|certainly[,!]|below is)")
 PH = ["[URL]", "[EMAIL_ADDRESS]", "[PHONE_NUMBER]"]
 
 
+BRACKET = re.compile(r"\[[^\[\]]{3,}\]")
+
+# rule v4: simple fill-in fields that the rewriter invents ("[Your Address]", "[Company Name]") are removed from
+# the rewrite, like an added subject line or greeting. Other added bracketed text (notes, "omitted for brevity")
+# makes the rewrite ineligible (see check()).
+FILLIN = re.compile(r"^\[(your|company|recipient|sender|name|date|insert|contact|phone|address|position|title|city|"
+                    r"website|email|full|mailing|job|organization|bank)\b", re.I)
+
+
+def strip_fillins(text, original):
+    have = {re.sub(r"\s+", " ", b).strip().lower() for b in BRACKET.findall(original)}
+    n = [0]
+
+    def repl(m):
+        b = m.group(0)
+        if b.lower() in {x.lower() for x in PH} or re.sub(r"\s+", " ", b).strip().lower() in have or not FILLIN.match(b):
+            return b
+        n[0] += 1
+        return ""
+    out = BRACKET.sub(repl, text)
+    if n[0]:
+        out = re.sub(r"[ \t]+([,.;:!?])", r"\1", out)      # no space before punctuation left behind
+        out = re.sub(r"([,;:])\s*(?=[.!?]|$)", "", out)      # a dangling comma or colon at the end
+    return out, n[0]
+
+
 def tidy(raw, original):
     text, removed = str(raw).strip(), []
     lines = text.split("\n")
@@ -217,10 +243,10 @@ def tidy(raw, original):
         if greet and not GREET.search(original[:60].strip()):
             removed.append("added greeting")
             lines[0] = first[greet.end():]
-    return re.sub(r"\s+", " ", " ".join(lines)).strip(), removed
-
-
-BRACKET = re.compile(r"\[[^\[\]]{3,}\]")
+    text, nfill = strip_fillins(" ".join(lines), original)
+    if nfill:
+        removed.append(f"fill-in field x{nfill}")
+    return re.sub(r"\s+", " ", text).strip(), removed
 
 
 def added_brackets(original, text):
@@ -329,7 +355,7 @@ def cmd_select(a):
     SEL[["base_id", "y", "origin", "year", "n_attachments", "text"]].to_csv(
         os.path.join(CLEAN, "source_A_final_v2.csv"), index=False)
     SEL[["base_id", "y", "origin", "year", "n_attachments"]].assign(
-        text=SEL["text_c"], source="C", notes=SEL["notes"]).to_csv(os.path.join(CLEAN, "source_C_final_v2.csv"), index=False)
+        text=SEL["text_c"], source="C", notes=SEL["notes"], fixes=SEL["removed"]).to_csv(os.path.join(CLEAN, "source_C_final_v2.csv"), index=False)
     C.drop(columns=["raw"]).to_csv(os.path.join(OUTD, "rewrites_all_checked_v2.csv"), index=False)
 
     pat = r"(?m)^\s*>|wrote\s*:"
