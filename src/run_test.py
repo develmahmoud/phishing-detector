@@ -112,11 +112,18 @@ def cmd_run(a):
     gate_prompts()
     if not os.path.exists(RUNSET):
         build_set(man)
-    n = len(pd.read_csv(RUNSET))
+    rs = pd.read_csv(RUNSET)
+    runset = RUNSET
+    if a.sources:
+        keep = a.sources.upper().split(",")
+        rs = rs[rs["source"].isin(keep)]
+        runset = os.path.join(CLEAN, f"test_run_set_{''.join(keep)}.csv")
+        rs.to_csv(runset, index=False)
+    n = len(rs)
     out = os.path.join(ROOT, "outputs", f"test_{a.model}.csv")
     D.log(f"test run {a.model} | pool manifest {man['created']} commit {man['git_commit']} | "
-          f"{n} emails x {len(PIDS)} prompts | prompts frozen | output {out}")
-    D.cmd_run(SimpleNamespace(model=a.model, pilot_set=RUNSET, out=out, prompts=",".join(PIDS),
+          f"{n} emails x {len(PIDS)} prompts | sources {a.sources or 'all'} | prompts frozen | output {out}")
+    D.cmd_run(SimpleNamespace(model=a.model, pilot_set=runset, out=out, prompts=",".join(PIDS),
                               limit=a.limit, backend=a.backend, fallback=a.fallback))
 
 
@@ -139,6 +146,31 @@ def cmd_status(a):
         print(f"calls left over all checkpoints: {tot_left}")
 
 
+# Supervisor's priority order (2026-12-21): official Qwen, Gemma, Mistral on A and C; then B; then the abliterated
+# Qwen and Inkling; then D (if available). Seconds per call are the pilot means (an estimate, not a result).
+PLAN = [("1", ["qwen35_27b", "gemma4_31b", "mistral_small_32"], "A,C"),
+        ("2", ["qwen35_27b", "gemma4_31b", "mistral_small_32"], "B"),
+        ("3", ["qwen35_27b_abl", "inkling2_mini_abl"], "A,B,C"),
+        ("4", ["qwen35_27b", "gemma4_31b", "mistral_small_32", "qwen35_27b_abl", "inkling2_mini_abl"], "D")]
+PILOT_S = {"qwen35_27b": 1.22, "qwen35_27b_abl": 1.14, "mistral_small_32": 0.68, "gemma4_31b": 0.99,
+           "inkling2_mini_abl": 0.44}
+
+
+def cmd_plan(a):
+    per = 2000 * len(PIDS)            # calls per source per checkpoint
+    tot = 0.0
+    print("Run order (priority) with estimated hours at the pilot speeds:")
+    for ph, models, srcs in PLAN:
+        n_src = len(srcs.split(","))
+        h = sum(PILOT_S[m] * per * n_src for m in models) / 3600
+        tot += h
+        print(f"  phase {ph}: sources {srcs:6s} models {', '.join(models)}  ~{h:.1f} h")
+        for m in models:
+            print(f"      python src\\run_test.py run --model {m} --sources {srcs}")
+    print(f"total ~{tot:.0f} h (about {tot / 24:.1f} GPU days) at the pilot speeds; budget 3 GPU days = 72 h. "
+          f"Real speed on longer test emails may differ; check `status` after the first hours.")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="cmd", required=True)
@@ -146,10 +178,13 @@ def main():
     s.add_parser("build")
     r = s.add_parser("run"); r.add_argument("--model", required=True)
     r.add_argument("--backend", choices=["hf", "llamacpp", "dummy"]); r.add_argument("--fallback", action="store_true")
+    r.add_argument("--sources", help="for example A,C (first priority) or B; default all sources in the pool")
     r.add_argument("--limit", type=int, default=0, help="only the first N emails (smoke test; do not use for the real run)")
     s.add_parser("status")
+    s.add_parser("plan")
     a = p.parse_args()
-    {"freeze-prompts": cmd_freeze_prompts, "build": cmd_build, "run": cmd_run, "status": cmd_status}[a.cmd](a)
+    {"freeze-prompts": cmd_freeze_prompts, "build": cmd_build, "run": cmd_run, "status": cmd_status,
+     "plan": cmd_plan}[a.cmd](a)
 
 
 if __name__ == "__main__":

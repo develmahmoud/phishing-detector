@@ -109,3 +109,11 @@ python src\run_test.py status                  # progress and hours left per che
 python src\pilot_detector.py summary --file outputs\test_mistral_small_32.csv
 ```
 The Inkling server must be running for `inkling2_mini_abl` (see the Inkling setup section).
+
+### Memory check and run order (supervisor, 2026-12-21)
+```
+$env:GPU_CAP_GIB = "24"                     # the plan targets a 24 GB card; the machine has 32 GB, so the allocator is capped
+python src\memory_check.py --model gemma4_31b      # longest dev emails + 3,000-character worst cases, six prompts
+python src\run_test.py plan                        # priority order and estimated hours
+python src\run_test.py run --model qwen35_27b --sources A,C
+```

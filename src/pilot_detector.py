@@ -285,6 +285,12 @@ class HFBackend:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
         self.torch = torch
+        # The study targets a 24 GB GPU (supervisor's plan). The machine used has more (RTX 5090, 32 GB), so the
+        # allocator is capped at GPU_CAP_GIB (default 24): a run that would not fit on a 24 GB card fails here.
+        self.cap_gib = float(os.environ.get("GPU_CAP_GIB", "24"))
+        total = torch.cuda.get_device_properties(0).total_memory / 2 ** 30
+        if self.cap_gib < total:
+            torch.cuda.set_per_process_memory_fraction(self.cap_gib / total)
         mid = spec.get("fallback_id") if use_fallback and spec.get("fallback_id") else spec["id"]
         rev = spec.get("revision")
         self.model_id = mid
