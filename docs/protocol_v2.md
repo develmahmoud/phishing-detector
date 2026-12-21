@@ -39,7 +39,7 @@ Interpretation note (2026-11-19): Source C is AI-rewritten into professional bus
 
 ## 3. Models
 
-- Detectors (deviation 16): five checkpoints, each run alone: Qwen/Qwen3.5-27B (official control), huihui-ai/Huihui-Qwen3.5-27B-abliterated, google/gemma-4-31B-it, mistralai/Mistral-Small-3.2-24B-Instruct-2506 and orcarouter/Inkling-2-Mini-abliterated-GGUF (Mix-16G, llama.cpp). Earlier text: the single detector huihui-ai/Huihui-Qwen3.5-27B-abliterated (about 28B parameters), specified by the supervisor. Temperature 0 (greedy decoding), maximum 8 new tokens, chat template and any system message as recorded from the model's own configuration before the pilot. Quantisation, dtype, hardware and library versions are to be recorded before the pilot (not yet decided; see the open-items list in the initial methodology).
+- Detectors (deviation 16): five checkpoints, each run alone: Qwen/Qwen3.5-27B (official control), huihui-ai/Huihui-Qwen3.5-27B-abliterated, google/gemma-4-31B-it, mistralai/Mistral-Small-3.2-24B-Instruct-2506 and orcarouter/Inkling-2-Mini-abliterated-GGUF (Mix-16G, llama.cpp). Earlier text: the single detector huihui-ai/Huihui-Qwen3.5-27B-abliterated (about 28B parameters), specified by the supervisor. Temperature 0 (greedy decoding), maximum 8 new tokens, chat template and any system message as recorded from the model's own configuration before the pilot. Quantisation (4-bit nf4 for the Hugging Face checkpoints, GGUF Mix-16G for Inkling), revisions, hardware and library versions are recorded in deviations 16 and 28 and in each output row; the allocator is capped at 24 GiB (deviation 28).
 - Rewriter for Source C: mistralai/Mistral-7B-Instruct-v0.3, 4-bit quantised (bitsandbytes, float16 compute), temperature 0, maximum 800 new tokens, user message only (no system message).
 - Rewriting is run in batches of 8, emails sorted by length, left padding, pad token = end-of-sequence token. Measured speed on a Colab T4: 32.0 s per email unbatched (10-email test), 12.3 s per email batched (16-email test, 2026-11-19), about 3.4 hours for 1,000. Batched greedy outputs can differ slightly from unbatched ones, so any re-run must use the same batch size and ordering.
 - The extension rewrites (deviation 15) were run on an NVIDIA RTX 5090 under Windows with Hub kernels switched off; speed about 1.2 s per email (estimate). Greedy outputs can differ slightly across GPUs and library versions; this is recorded as a limitation.
@@ -152,6 +152,7 @@ Tidy (applied to every raw rewrite, each removal counted):
 - remove a first line that is a preamble ("Here is…", "Sure,", "Certainly,");
 - remove a short first line that is a title (under 100 characters, no closing . ! ? or comma, not a greeting, not present at the start of the original);
 - remove an added greeting ("Dear …," / "Hi …," / "Hello …,") when the original has no greeting in its first 60 characters;
+- remove simple fill-in fields that the rewriter invented and the original does not contain, such as "[Your Address]" or "[Company Name]" (rule v4, deviation 21; each removal is logged per pair);
 - collapse all whitespace into single spaces, as in Sources A and B.
 
 Flag and drop (the rewrite is excluded from Source C and its A partner is excluded from the A test set):
@@ -159,7 +160,9 @@ Flag and drop (the rewrite is excluded from Source C and its A partner is exclud
 - preamble not removed by the tidy step;
 - [URL] count different from the original's, in either direction;
 - [EMAIL_ADDRESS] or [PHONE_NUMBER] count higher than the original's;
-- length ratio outside 0.3 to 3.
+- length ratio outside 0.3 to 3;
+- any other bracketed text in the rewrite that the original does not contain, for example notes or "omitted for brevity" (rule v4, deviation 21);
+- an original or a rewrite that duplicates an earlier passing pair after lower-casing and whitespace collapse, or equals a pilot email (rule v4).
 
 Note and keep (logged, not dropped):
 - [EMAIL_ADDRESS] or [PHONE_NUMBER] count lower than the original's;
