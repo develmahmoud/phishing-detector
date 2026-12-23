@@ -40,7 +40,17 @@ OUTD = os.path.join(ROOT, "outputs")
 PART = os.path.join(CLEAN, "partitions")
 SEED = 42
 SIM = 0.8
-TEST_FILES = {"A": "source_A_final_v2.csv", "B": "source_B_final_v2.csv", "C": "source_C_final_v2.csv", "D": "source_D_final.csv"}
+TAG = "v2"  # "v3" = Source C rewritten with Phi-4 (deviations 37-39)
+TEST_FILES = {}
+
+
+def set_tag(tag):
+    global TAG, TEST_FILES
+    TAG = tag
+    TEST_FILES = {"A": f"source_A_final_{tag}.csv", "B": "source_B_final_v2.csv", "C": f"source_C_final_{tag}.csv", "D": "source_D_final.csv"}
+
+
+set_tag("v2")
 
 
 def norm(t):
@@ -79,9 +89,16 @@ def load_all():
                                       "text": d["text"], "pair": key if src in ("A", "C") else -1}))
         else:
             print(f"{f}: not found, skipped")
+    dp3 = os.path.join(CLEAN, "dev_pairs_v3.csv")
+    if TAG == "v3":
+        b = pd.read_csv(dp3)
+        for src, col in (("A", "text_a"), ("C", "text_c")):
+            rows.append(pd.DataFrame({"role": "pool", "source": src, "id": "d" + src + b.base_id.astype(str), "y": b.y.astype(int),
+                                      "text": b[col], "pair": b.base_id.astype(int), "dev_pair": True}))
+        print(f"development pairs (Phi-4): {len(b)} {b.groupby('y').size().to_dict()}")
     # development A/C pairs: dev_c_base (A text) with its rewrite from outputs/rewrites_dev.csv if it passes the rules
     dev = os.path.join(CLEAN, "dev_c_base.csv")
-    if os.path.exists(dev):
+    if TAG == "v2" and os.path.exists(dev):
         b = pd.read_csv(dev)
         rows.append(pd.DataFrame({"role": "pool", "source": "A", "id": "dA" + b.base_id.astype(str), "y": b.y.astype(int),
                                   "text": b.text, "pair": b.base_id.astype(int), "dev_pair": True}))
@@ -102,6 +119,8 @@ def load_all():
             print(f"development pairs: {len(b)} dev A emails | {len(m)} with a rewrite | {len(keep)} rewrites pass rules v3/v4")
     waves = sorted(glob.glob(os.path.join(CLEAN, "baseline_train_after_w*.csv")),
                    key=lambda p: int(re.search(r"after_w(\d+)", p).group(1)))
+    if TAG == "v3":
+        waves = [os.path.join(CLEAN, "source_A_leftover_v3.csv")]
     if waves:
         a = pd.read_csv(waves[-1])
         print("Source A leftover pool:", os.path.basename(waves[-1]), a.groupby("y").size().to_dict())
@@ -197,7 +216,9 @@ def assign(d, quota, rep):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quota", type=int, default=200, help="development emails per class per source for EACH development partition")
+    ap.add_argument("--tag", default="v2", choices=["v2", "v3"], help="v3 = Source A/C pairs rewritten with Phi-4")
     a = ap.parse_args()
+    set_tag(a.tag)
     d = cluster(load_all())
     rep = ["PARTITION REPORT (cluster-disjoint; seed 42)"]
     test = d[d.role == "test"]

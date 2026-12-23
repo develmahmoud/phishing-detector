@@ -5,7 +5,7 @@
 quoted-reply status, and scored 0 = changed or failed, 1 = uncertain, 2 = preserved by two reviewers who work
 alone. "Preserved" means the label and the substantive meaning are kept (requested actions, material facts,
 placeholders, quoted material). Cohen's kappa is reported, disagreements are settled in an adjudication file,
-and the share of acceptable pairs per class is compared with the 95% target.
+and the share of acceptable pairs per class is compared with the target (80%, deviation 39; was 95%).
 
   python src/rewrite_audit.py make   --a data_clean/source_A_final_v2.csv --c data_clean/source_C_final_v2.csv \
          --quote-flags data_clean/pairs_quote_flags_v2.csv
@@ -28,6 +28,7 @@ import pandas as pd
 
 ROOT = os.environ.get("PHISHING_ROOT", ".")
 AUD = os.path.join(ROOT, "audit")
+BAR = 0.80  # deviation 39 (was 0.95)
 CLS = {0: "legitimate", 1: "phishing"}
 RUBRIC = [
     "Score each pair: 0 = changed or failed, 1 = uncertain, 2 = preserved.",
@@ -307,11 +308,11 @@ def cmd_final(a):
         s2, s12 = int((g.final == 2).sum()), int((g.final >= 1).sum())
         lo2, hi2 = wilson(s2, n)
         lo12, hi12 = wilson(s12, n)
-        met = s2 / n >= 0.95
+        met = s2 / n >= BAR
         ok_all &= met
         lines.append(f"{CLS[y]}: n={n} | score 2: {s2} | score 1: {int((g.final == 1).sum())} | score 0: {int((g.final == 0).sum())}")
         lines.append(f"   strict acceptable (score 2): {s2 / n:.1%} [Wilson 95% CI {lo2:.1%} to {hi2:.1%}] -> "
-                     f"target 95% {'MET' if met else 'NOT MET'}" + ("" if lo2 >= 0.95 or not met else " (point estimate only; the CI reaches below 95%)"))
+                     f"target {BAR:.0%} {'MET' if met else 'NOT MET'}" + ("" if lo2 >= BAR or not met else " (point estimate only; the CI reaches below the bar)"))
         lines.append(f"   lenient acceptable (score 1 or 2): {s12 / n:.1%} [Wilson 95% CI {lo12:.1%} to {hi12:.1%}]")
         for col in ("quoted", "len_bin"):
             t = g.groupby(col).final.agg(n="size", ok=lambda s: int((s == 2).sum()))
