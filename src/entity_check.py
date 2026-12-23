@@ -126,6 +126,34 @@ def check_entities(orig, rew):
         flags.append("addressee changed")
     if os_ and rs and not any(_same(x, y) for x in os_ for y in rs):
         flags.append("sign-off changed")
+    return flags + check_v6(orig, rew)
+
+
+NUM_CUR = re.compile(r"([$£€]?)\s?(\d[\d,]*(?:\.\d+)?)")
+
+
+def _cur_by_number(t):
+    out = {}
+    for cur, num in NUM_CUR.findall(t):
+        out.setdefault(num.replace(",", "").rstrip("."), set()).add(bool(cur))
+    return out
+
+
+def check_v6(orig, rew):
+    """Rule v6 (general rules found in the Phi-4 trials of 2026-12-23): a question stays a question, no markdown is
+    added, and a currency sign is not attached to (or removed from) a number that had none (or had one)."""
+    flags = []
+    if orig.count("?") > rew.count("?"):
+        flags.append("question mark lost")
+    md = re.compile(r"\*\*[^*]+\*\*|__[^_]+__")
+    if md.search(rew) and not md.search(orig):
+        flags.append("markdown added")
+    co, cr = _cur_by_number(orig), _cur_by_number(rew)
+    for n in set(co) & set(cr):
+        if co[n] == {False} and True in cr[n]:
+            flags.append(f"currency added to {n}")
+        if co[n] == {True} and cr[n] == {False}:
+            flags.append(f"currency dropped from {n}")
     return flags
 
 

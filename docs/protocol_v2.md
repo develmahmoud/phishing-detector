@@ -301,6 +301,22 @@ The primary prediction is the generated answer. For ranking and risk calibration
 Environment additions: torchvision 0.26.0+cu128, pillow 13.0.0, mistral-common; llama.cpp b12633 (CUDA 12.4 Windows build with the matching cudart files). The first Inkling call took 80 s (one-time GPU kernel preparation); later calls took 0.44 s on average.
 
 
+### Deviation 37. Legitimate source is the Enron corpus; the rewriting needs a better prompt and filters (2026-12-23)
+
+Enron pool built (12,163 emails, 148 mailboxes, median 226 characters, years 1998-2002; licence: none stated, CMU page of 7 May 2015). Legitimate (Enron) and phishing (Nazario) are different corpora (limitation); the primary estimand uses legitimate pairs only. Development trials on 100 Enron emails with Mistral-7B, strict screen of 40 pairs per trial (0 changed, 1 uncertain, 2 preserved; only 2 counts; one scorer, Claude): standard prompt 17 preserved of 40; prompt R3 (src/prompt_r3.txt) 18 of 40; plus name/number filter (src/entity_check.py) and two retry rounds 25 of 40 (62%). Plateau for this rewriter. Details: claude/deviations_37_to_38.md.
+
+### Deviation 38. Rewriter changed from Mistral-7B-Instruct-v0.3 to Phi-4 (2026-12-23, approved by the supervisor)
+
+microsoft/phi-4 (14B, MIT licence, not one of the five detectors), same prompt R3, filters and two retry rounds. Legitimate: 35 of 40 preserved (87.5%), 68 of 100 rewrites pass all automatic checks. Phishing: 0 refusals in 100, 36 of 40 preserved (90%), 53 of 100 pass all checks. One rewriter for both classes, so the rewriter is not confounded with class. Phi-4 normalises typos and look-alike spellings (a stated limitation of the AI-rewrite shift). Scored pairs are only those that pass the automatic checks, so a selection-bias report is required. The Source C rewrites made with Mistral-7B are replaced; they are kept only as a fallback.
+
+### Deviation 39. Bar, analysis and rule v6 (2026-12-23, approved by the supervisor)
+
+- Audit bar: at least 80 of 100 pairs per class scored "preserved" (2) by the first reviewer (was 95). Decided before any test email is scored.
+- Reporting: the main result is reported on all pairs and also on audited-good pairs only, side by side.
+- Rule v6 (src/entity_check.py, check_v6; general rules found in the Phi-4 trials, not tuned on them): a question mark in the original may not disappear; no markdown (**bold**) added; no currency sign added to, or removed from, a number. On the 80 scored trial pairs it flagged 4 of the 5 pairs scored 0 or 1 that it was meant to catch and 2 pairs scored 2.
+- Rewriting runs on both classes with Phi-4: legitimate from the Enron pool, phishing from the existing Source C base plus new Nazario emails (src/build_c_phi4.py, seed 42). Rewrites that fail any check are dropped; the audit and the freeze happen only afterwards, as before.
+- Still open: minimum email length, PSARC costs/epsilon/rho/grid, Source D licence, second reviewer.
+
 ## 12. AI use
 
 Claude (Anthropic) was used to plan the experiment steps, draft this protocol (including the proposed wording of the research question and hypothesis), write the extraction, rewriting and analysis code, vet the E-PhishLLM download, and do a first-pass screening of the spot-check samples and rewrite tests. Mahmoud accepted the decisions, ran the code, reviewed the flagged emails, performs the failure analysis, and verifies all reported values.
