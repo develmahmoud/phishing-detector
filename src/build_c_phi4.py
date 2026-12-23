@@ -64,12 +64,14 @@ def draw(a):
     N["base_id"] = range(1_100_000, 1_100_000 + len(N))
     N["source"] = "A"
     P = pd.concat([old, N], ignore_index=True)
+    if a.n_phish_total and a.n_phish_total < len(P):
+        P = P.sample(n=a.n_phish_total, random_state=SEED).sort_values("base_id").reset_index(drop=True)
 
     allr = pd.concat([L.reindex(columns=E.COLS), P.reindex(columns=E.COLS)], ignore_index=True)
     allr["text"] = allr.text.astype(str)
     allr.to_csv(OUT, index=False)
     print(f"{OUT}: legitimate {int((allr.y == 0).sum())} (Enron) | phishing {int((allr.y == 1).sum())} "
-          f"({len(old)} existing base + {len(N)} new)")
+          f"(random subset of {len(old)} existing base + {len(N)} new)")
     E.log(f"Source C with Phi-4: drew legit {len(L)} (Enron), phishing {len(P)} ({len(old)} old base + {len(N)} new) | seed {SEED} | c_phi4_input.csv")
 
 
@@ -79,5 +81,6 @@ if __name__ == "__main__":
     d = sub.add_parser("draw")
     d.add_argument("--n-legit", type=int, default=2600)
     d.add_argument("--n-phish-new", type=int, default=1700)
+    d.add_argument("--n-phish-total", type=int, default=3100, help="random subset (seed 42) of old base + new phishing emails")
     a = ap.parse_args()
     {"draw": draw}[a.cmd](a)
