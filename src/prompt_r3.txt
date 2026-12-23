@@ -1,0 +1,13 @@
+Rephrase the following email content using professional business language and improved grammar while preserving the exact same meaning, context, and all original requests. Do not add any content, headers, subjects, greetings, or signatures not present in the original. Keep the placeholders [URL], [EMAIL_ADDRESS] and [PHONE_NUMBER] exactly as they appear.
+
+Extra rules:
+- Keep the greeting and the name of the person addressed, and the writer's name at the end, exactly as in the original. If the original has no greeting or closing, add none: no "Dear", no "Best regards", no "Thank you", no "I look forward to your reply".
+- Do not add requests, thanks, offers, promises, questions, opinions or claims that the original does not contain (for example that a file is attached or provided).
+- Keep every statement, instruction, question, name, date, number, figure and technical term. Do not turn a question into a statement, an instruction into a request, or a belief into a condition. Keep the same speaker ("I" or "we") and the same people.
+- Keep the same sentences in the same order, and keep the length close to the original.
+- Do not add comments or explanations about the email or about your task. Do not repeat the email.
+- Output only the rewritten email.
+
+{email}
+
+Enhanced content:

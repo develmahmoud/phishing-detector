@@ -8,6 +8,9 @@ sheet (strict scoring 0/1/2) for a human check.
   python src/enron_trial.py prepare
   python src/extend_source_c.py rewrite --file E:\\phishing-study\\data_clean\\enron_trial_input.csv        # GPU
   python src/enron_trial.py finish
+Second round with a trial instruction (file src/prompt_r3.txt):
+  python src/extend_source_c.py rewrite --file E:\\phishing-study\\data_clean\\enron_trial_input.csv --prompt-file src\\prompt_r3.txt
+  python src/enron_trial.py finish r3
 """
 import os
 import sys
@@ -44,8 +47,9 @@ def prepare():
 
 
 def finish():
+    stem = sys.argv[2] if len(sys.argv) > 2 else None
     inp = pd.read_csv(INPUT)
-    f = os.path.join(OUTD, "rewrites_enron_trial_input.csv")
+    f = os.path.join(OUTD, "rewrites_enron_trial_input" + (f"_pprompt_{stem}" if stem else "") + ".csv")
     if not os.path.exists(f):
         sys.exit("rewrites not found. Run the GPU step first.")
     rew = pd.read_csv(f).drop_duplicates("base_id", keep="last")[["base_id", "raw"]]
@@ -59,7 +63,7 @@ def finish():
     d = pd.DataFrame(rows)
     d["ok34"] = d.f1.map(len) == 0
     d["ok345"] = d.ok34 & (d.f5.map(len) == 0)
-    print(f"\nEnron trial, standard prompt: {len(d)} rewrites | pass v3/v4: {int(d.ok34.sum())} | pass v3/v4 + v5: {int(d.ok345.sum())}")
+    print(f"\nEnron trial, {'prompt ' + stem if stem else 'standard prompt'}: {len(d)} rewrites | pass v3/v4: {int(d.ok34.sum())} | pass v3/v4 + v5: {int(d.ok345.sum())}")
     print("pass v3/v4 + v5 by length:", d.groupby("band").ok345.agg(["sum", "count"]).to_dict("index"))
     reasons = {}
     for fl in list(d.f1) + list(d.f5):
@@ -73,9 +77,9 @@ def finish():
     s["pair_no"] = range(1, len(s) + 1)
     s["y"] = 0
     os.makedirs(AUD, exist_ok=True)
-    s[["pair_no", "base_id", "id", "band"]].to_csv(os.path.join(AUD, "enron_trial_key.csv"), index=False)
-    R.write_xlsx(s, os.path.join(AUD, "enron_trial_reviewer1.xlsx"), 1)
-    print(f"\naudit sheet with {len(s)} pairs: {AUD}\\enron_trial_reviewer1.xlsx")
+    s[["pair_no", "base_id", "id", "band"]].to_csv(os.path.join(AUD, f"enron_trial_key{'_' + stem if stem else ''}.csv"), index=False)
+    R.write_xlsx(s, os.path.join(AUD, f"enron_trial_reviewer1{'_' + stem if stem else ''}.xlsx"), 1)
+    print(f"\naudit sheet with {len(s)} pairs: {AUD}")
 
 
 if __name__ == "__main__":
