@@ -72,7 +72,7 @@ def main():
         raise
     d = pd.read_csv(out)
     print(f"\nrows {len(d)} | peak {d.peak_gib.max():.1f} GiB (cap {cap}) | longest prompt {d.n_prompt_tokens.max()} tokens "
-          f"| TOO_LONG {(d.raw == 'TOO_LONG').sum()} | invalid {int((1 - d.valid).sum())}")
+          f"| TOO_LONG {(d.raw == 'TOO_LONG').sum()} | OOM_CAP {(d.raw == 'OOM_CAP').sum()} | invalid {int((1 - d.valid).sum())}")
     print(d.groupby("source").agg(prompt_tokens_max=("n_prompt_tokens", "max"), peak_gib=("peak_gib", "max"),
                                   latency_mean=("latency_s", "mean"), invalid=("valid", lambda v: int((1 - v).sum()))).round(2).to_string())
     D.log(f"memory check {a.model} | peak {d.peak_gib.max():.2f} GiB | longest {d.n_prompt_tokens.max()} tokens | "

@@ -328,10 +328,14 @@ class HFBackend:
     def label_logp(self, ids, label_ids):
         torch = self.torch
         full = torch.cat([ids, torch.tensor([label_ids], device=ids.device)], dim=1)
+        n, k = ids.shape[1], len(label_ids)
         with torch.no_grad():
-            logits = self.model(full).logits[0].float()
-        n = ids.shape[1]
-        lp = torch.log_softmax(logits[n - 1: n - 1 + len(label_ids)], dim=-1)
+            try:   # logits only for the last k+1 positions: same numbers, but no (length x vocabulary) float tensor
+                logits = self.model(full, logits_to_keep=k + 1).logits[0].float()
+                lp = torch.log_softmax(logits[:k], dim=-1)
+            except TypeError:   # this model class has no logits_to_keep: original path
+                logits = self.model(full).logits[0].float()
+                lp = torch.log_softmax(logits[n - 1: n - 1 + k], dim=-1)
         return float(sum(lp[i, t] for i, t in enumerate(label_ids))), float(lp[0, label_ids[0]])
 
     def run(self, user_text):
@@ -341,11 +345,16 @@ class HFBackend:
         if n > MAX_CTX:
             nan = float("nan")
             return "TOO_LONG", (nan, nan), (nan, nan), len(self.labels["phish"]), len(self.labels["legit"]), n
-        with torch.no_grad():
-            out = self.model.generate(ids, max_new_tokens=MAX_NEW, do_sample=False)
-        raw = self.decode(out[0][n:].tolist()).strip()
-        lp = self.label_logp(ids, self.labels["phish"])
-        ll = self.label_logp(ids, self.labels["legit"])
+        try:
+            with torch.no_grad():
+                out = self.model.generate(ids, max_new_tokens=MAX_NEW, do_sample=False)
+            raw = self.decode(out[0][n:].tolist()).strip()
+            lp = self.label_logp(ids, self.labels["phish"])
+            ll = self.label_logp(ids, self.labels["legit"])
+        except torch.cuda.OutOfMemoryError:     # over the allocator cap: recorded as invalid, never retried at a higher cap
+            torch.cuda.empty_cache()
+            nan = float("nan")
+            return "OOM_CAP", (nan, nan), (nan, nan), len(self.labels["phish"]), len(self.labels["legit"]), n
         return raw, lp, ll, len(self.labels["phish"]), len(self.labels["legit"]), n
 
     def peak_gib(self):
