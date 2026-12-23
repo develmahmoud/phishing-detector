@@ -30,7 +30,7 @@ import pandas as pd
 ROOT = os.environ.get("PHISHING_ROOT", ".")
 CLEAN = os.path.join(ROOT, "data_clean")
 PROT = os.path.join(ROOT, "protocol")
-TEST = {"A": "source_A_final_v2.csv", "B": "source_B_final_v2.csv", "C": "source_C_final_v2.csv", "D": "source_D_final.csv"}
+TEST = {"A": "source_A_final_v3.csv", "B": "source_B_final_v2.csv", "C": "source_C_final_v3.csv", "D": "source_D_final.csv"}
 # development and training files; a missing file is reported and skipped
 def _latest_pool():
     import glob

@@ -81,7 +81,7 @@ def gate_pool():
 def build_set(man):
     parts = []
     for f in man["files"]:
-        src = f.split("_")[1]                      # source_A_final_v2.csv -> A
+        src = f.split("_")[1]                      # source_A_final_v3.csv -> A
         d = pd.read_csv(os.path.join(CLEAN, f))
         key = d["base_id"].astype(int) if "base_id" in d.columns else pd.Series(range(len(d)))
         d = pd.DataFrame({"source": src, "id": src + key.astype(str), "y": d["y"].astype(int), "text": d["text"], "_k": key})
