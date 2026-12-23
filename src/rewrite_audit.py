@@ -139,6 +139,13 @@ def cmd_make(a):
     print(f"written to {AUD}: audit_key.csv, audit_reviewer1.xlsx, audit_reviewer2.xlsx ({len(s)} pairs each)")
 
 
+def xl(text):
+    """Text for an Excel cell: drops control characters Excel refuses and keeps within its 32,767-character limit."""
+    import re
+    t = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(text))
+    return t if len(t) <= 32000 else t[:32000] + " [cut for the sheet]"
+
+
 def write_xlsx(df, path, rev):
     """Tab 1 'Pairs' (opens first): one row per pair. Tab 2 'Instructions': the rubric as a formatted page."""
     from openpyxl import Workbook
@@ -158,9 +165,9 @@ def write_xlsx(df, path, rev):
     small = Font(size=9)
     fill_in = PatternFill("solid", fgColor="FFF2CC")             # the two cells the reviewer fills
     for r in df.sort_values("pair_no").itertuples():              # same order for both reviewers, as in the key
-        ws.append([int(r.pair_no), CLS[int(r.y)], r.original, r.rewrite, None, None])
+        ws.append([int(r.pair_no), CLS[int(r.y)], xl(r.original), xl(r.rewrite), None, None])
         row = ws.max_row
-        n = max(len(r.original), len(r.rewrite))
+        n = max(len(xl(r.original)), len(xl(r.rewrite)))
         # Excel allows at most 409 pt per row; at width 100 and 9 pt about 115 characters fit on a line
         ws.row_dimensions[row].height = min(409, max(45, 12 * (-(-n // 115)) + 12))
         for c in ws[row]:
