@@ -1,0 +1,11 @@
+Rephrase the following email content using professional business language and improved grammar while preserving the exact same meaning, context, and all original requests. Do not add any content, headers, subjects, greetings, or signatures not present in the original. Keep the placeholders [URL], [EMAIL_ADDRESS] and [PHONE_NUMBER] exactly as they appear.
+
+Extra rules:
+- If the email contains quoted earlier messages (marked with ">" signs or introduced by "wrote:"), keep every quoted message and its author exactly as written, in the same order, and rewrite only the new text. Never merge what different people said, and never attribute a statement to someone else.
+- Keep every name, date, number, figure and technical term as written.
+- Do not add comments or explanations about the email or about your task. Do not repeat the email.
+- Output only the rewritten email.
+
+{email}
+
+Enhanced content:

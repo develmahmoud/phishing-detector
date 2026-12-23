@@ -147,6 +147,13 @@ def cmd_rewrite(a):
     label = os.path.splitext(os.path.basename(a.file))[0] if a.file else ("dev" if a.dev else f"wave {a.wave}")
     if a.sample is not None:
         label += f"_s{a.sample}"
+    rewrite_prompt, max_new = REWRITE, MAX_NEW
+    if a.prompt_file:                      # trial prompts (development data only)
+        rewrite_prompt = open(a.prompt_file, encoding="utf-8").read().strip()
+        assert "{email}" in rewrite_prompt, "the prompt file must contain {email}"
+        label += "_p" + os.path.splitext(os.path.basename(a.prompt_file))[0]
+    if a.max_new:
+        max_new = a.max_new
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     import transformers
@@ -186,13 +193,13 @@ def cmd_rewrite(a):
     df = pd.read_csv(src)
     df["base_id"] = df.base_id.astype(int)
     os.makedirs(OUTD, exist_ok=True)
-    out_path = os.path.join(OUTD, f"rewrites_{label}.csv" if (a.file or a.sample is not None) else (DEV_REWRITES if a.dev else f"rewrites_extra_w{a.wave}.csv"))
+    out_path = os.path.join(OUTD, f"rewrites_{label}.csv" if (a.file or a.sample is not None or a.prompt_file) else (DEV_REWRITES if a.dev else f"rewrites_extra_w{a.wave}.csv"))
     if a.sample is not None:
         torch.manual_seed(a.sample)
     start = time.time()
-    log(f"{label} rewrite run | {len(df)} emails | max {MAX_NEW} new tokens | resumable")
-    res = run_fallback(df, lambda t: REWRITE.replace("{email}", t), out_path, ask,
-                       torch.cuda.OutOfMemoryError, on_oom=torch.cuda.empty_cache)
+    log(f"{label} rewrite run | {len(df)} emails | max {max_new} new tokens | prompt {a.prompt_file or 'standard'} | resumable")
+    res = run_fallback(df, lambda t: rewrite_prompt.replace("{email}", t), out_path, ask,
+                       torch.cuda.OutOfMemoryError, on_oom=torch.cuda.empty_cache, max_new=max_new)
     peak = round(torch.cuda.max_memory_allocated() / 2**30, 1)
     log(f"{label} rewrite run finished | {len(res)} rewrites in file | "
         f"{round((time.time() - start) / 60)} min this session | peak GPU memory {peak} GiB")
@@ -280,6 +287,21 @@ def check(original, text):
     if r < 0.3 or r > 3: flags.append("length ratio")
     if len(original.split()) < 30: notes.append("short original")
     return flags, notes
+
+
+COMMENTARY = re.compile(r"(?i)(this email (does not|doesn'?t) (contain|include)|enhanced content|here is the (rewritten|rephrased|enhanced)|"
+                        r"i have (rewritten|rephrased)|the (above|following) (email|text|content) (has been|is)|\(shortened\))")
+
+
+def check_v5(original, text):
+    """Extra checks found by the audit of 2026-12-23 (rule v5, proposed): dropped placeholders, cut-off text and
+    commentary about the task. Returns a list of flags."""
+    flags = []
+    if any(text.count(p) < original.count(p) for p in PH[1:]): flags.append("placeholder dropped")
+    tail = re.split(r"[.!?]", text.rstrip())[-1] if text.strip() else ""
+    if text.strip() and text.rstrip()[-1] not in ".!?)]\"'\u201d\u2019" and len(tail) > 60: flags.append("cut off")
+    if COMMENTARY.search(text) and not COMMENTARY.search(original): flags.append("commentary")
+    return flags
 
 
 # ----------------------------------------------------------------- selection
@@ -388,6 +410,8 @@ def main():
     r = sub.add_parser("rewrite"); r.add_argument("--wave", type=int, default=None)
     r.add_argument("--file", help="rewrite the emails of any csv with columns base_id,text (output outputs/rewrites_<name>.csv)")
     r.add_argument("--dev", action="store_true")
+    r.add_argument("--prompt-file", default=None, help="trial rewriting prompt (text file with {email}); development data only")
+    r.add_argument("--max-new", type=int, default=None, help="override the 800 new-token limit (trial runs only)")
     r.add_argument("--sample", type=int, default=None,
                    help="sampled decoding with this seed (development retries only; test rewrites are greedy)")
     s = sub.add_parser("select"); s.add_argument("--target", type=int, default=1000)
