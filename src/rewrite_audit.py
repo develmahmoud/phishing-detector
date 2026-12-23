@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = os.environ.get("PHISHING_ROOT", ".")
-AUD = os.path.join(ROOT, "audit")
+AUD = os.path.join(ROOT, os.environ.get("AUDIT_DIR", "audit"))  # set AUDIT_DIR=audit_phi4 for the Phi-4 audit
 BAR = 0.80  # deviation 39 (was 0.95)
 CLS = {0: "legitimate", 1: "phishing"}
 RUBRIC = [
