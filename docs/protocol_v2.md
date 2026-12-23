@@ -334,6 +334,12 @@ microsoft/phi-4 (14B, MIT licence, not one of the five detectors), same prompt R
 
 - Next, in this order: freeze the test pool (src/freeze_test_pool.py check, then freeze; test files are now source_A_final_v3, source_B_final_v2, source_C_final_v3), freeze the six prompts, memory check with the allocator capped at 24 GiB, run plan. No test email has been scored.
 
+### Deviation 42. Memory-saving change in the Hugging Face scoring path (2026-12-23, before any test email was scored)
+
+- Memory check under the 24 GiB cap (src/memory_check.py, development emails and synthetic worst cases only): Gemma 4 31B peak 22.2 GiB and Mistral-Small 3.2 peak 16.4 GiB passed; the longest real development emails are 2,103 to 2,107 tokens. Qwen3.5-27B (official and abliterated, same architecture) ran out of memory on the artificial 3,000-character non-Latin block (about 4,000 tokens for the Qwen tokenizer): the label scoring computed float32 logits for every position (about 4,000 x 248,000 values, 3.7 GiB). All 72 real development inputs and the two other synthetic inputs passed. `expandable_segments` is not supported on this Windows build, so it was not an option.
+- Change (src/pilot_detector.py, HFBackend.label_logp): logits are computed only for the last k+1 positions (`logits_to_keep`), which are the only ones used. The numbers are the same; the large temporary tensor disappears. Models without that option fall back to the old path. The result is checked by re-scoring the 90 memory-check inputs and comparing log-probabilities with the earlier run (src/compare_logp.py).
+- A call that still exceeds the 24 GiB allocator cap is recorded with raw = OOM_CAP, counted as invalid, never retried at a higher cap, and counted in the report (the run no longer stops). Prompts above 4,096 tokens remain TOO_LONG and are never truncated. The cap stays at 24 GiB for all Hugging Face checkpoints although the card has 32 GB.
+
 ## 12. AI use
 
 Claude (Anthropic) was used to plan the experiment steps, draft this protocol (including the proposed wording of the research question and hypothesis), write the extraction, rewriting and analysis code, vet the E-PhishLLM download, and do a first-pass screening of the spot-check samples and rewrite tests. Mahmoud accepted the decisions, ran the code, reviewed the flagged emails, performs the failure analysis, and verifies all reported values.
