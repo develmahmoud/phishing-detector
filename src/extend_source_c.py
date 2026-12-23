@@ -154,6 +154,8 @@ def cmd_rewrite(a):
         label += "_p" + os.path.splitext(os.path.basename(a.prompt_file))[0]
     if a.max_new:
         max_new = a.max_new
+    if a.retries:
+        label += "_retry"
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     import transformers
@@ -177,12 +179,14 @@ def cmd_rewrite(a):
     tok.padding_side = "left"
     log(f"loaded {REWRITER}, 4-bit")
 
+    sampling = [a.sample is not None]
+
     def ask(prompts, max_new):
         texts = [tok.apply_chat_template([{"role": "user", "content": p}], tokenize=False,
                                          add_generation_prompt=True) for p in prompts]
         inputs = tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
         with torch.no_grad():
-            if a.sample is None:
+            if not sampling[0]:
                 out = model.generate(**inputs, max_new_tokens=max_new, do_sample=False, pad_token_id=tok.pad_token_id)
             else:   # development retries only: sampled, seeded (temperature 0.7, top-p 0.95)
                 out = model.generate(**inputs, max_new_tokens=max_new, do_sample=True, temperature=0.7, top_p=0.95,
@@ -200,6 +204,41 @@ def cmd_rewrite(a):
     log(f"{label} rewrite run | {len(df)} emails | max {max_new} new tokens | prompt {a.prompt_file or 'standard'} | resumable")
     res = run_fallback(df, lambda t: rewrite_prompt.replace("{email}", t), out_path, ask,
                        torch.cuda.OutOfMemoryError, on_oom=torch.cuda.empty_cache, max_new=max_new)
+    if a.retries:
+        import entity_check
+        orig = dict(zip(df.base_id, df.text))
+
+        def flags_for(oid, raw):
+            t, _ = tidy(raw, orig[oid])
+            f, _n = check(orig[oid], t)
+            return f + check_v5(orig[oid], t) + entity_check.check_entities(orig[oid], t)
+
+        res = pd.read_csv(out_path)
+        if "attempts" not in res.columns:
+            res["attempts"] = 1
+        for rnd in range(1, a.retries + 1):
+            bad_ids = [int(r.base_id) for r in res.itertuples() if flags_for(int(r.base_id), r.raw)]
+            log(f"{label} retry round {rnd}: {len(bad_ids)} of {len(res)} rewrites fail the checks; "
+                f"regenerating them (sampled, temperature 0.7, seed {SEED + rnd})")
+            if not bad_ids:
+                break
+            tmp = os.path.join(OUTD, f"rewrites_{label}_round{rnd}.csv")
+            torch.manual_seed(SEED + rnd)
+            sampling[0] = True
+            new = run_fallback(df[df.base_id.isin(bad_ids)], lambda t: rewrite_prompt.replace("{email}", t), tmp, ask,
+                               torch.cuda.OutOfMemoryError, on_oom=torch.cuda.empty_cache, max_new=max_new)
+            sampling[0] = a.sample is not None
+            kept = 0
+            for r in new.itertuples():
+                i = res.index[res.base_id == int(r.base_id)][0]
+                if len(flags_for(int(r.base_id), r.raw)) < len(flags_for(int(r.base_id), res.at[i, "raw"])):
+                    res.at[i, "raw"], res.at[i, "attempts"] = r.raw, rnd + 1
+                    kept += 1
+            res.to_csv(out_path, index=False)
+            log(f"{label} retry round {rnd}: {kept} of {len(new)} new rewrites had fewer flags and replaced the old ones")
+        left = sum(1 for r in res.itertuples() if flags_for(int(r.base_id), r.raw))
+        log(f"{label} after retries: {len(res) - left} of {len(res)} rewrites pass all automatic checks")
+        res = pd.read_csv(out_path)
     peak = round(torch.cuda.max_memory_allocated() / 2**30, 1)
     log(f"{label} rewrite run finished | {len(res)} rewrites in file | "
         f"{round((time.time() - start) / 60)} min this session | peak GPU memory {peak} GiB")
@@ -414,6 +453,8 @@ def main():
     r.add_argument("--max-new", type=int, default=None, help="override the 800 new-token limit (trial runs only)")
     r.add_argument("--sample", type=int, default=None,
                    help="sampled decoding with this seed (development retries only; test rewrites are greedy)")
+    r.add_argument("--retries", type=int, default=0,
+                   help="regenerate rewrites that fail the checks (incl. entity_check) up to N times, sampled; output gets _retry in its name")
     s = sub.add_parser("select"); s.add_argument("--target", type=int, default=1000)
     a = p.parse_args()
     {"draw": cmd_draw, "rewrite": cmd_rewrite, "select": cmd_select}[a.cmd](a)

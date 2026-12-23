@@ -19,6 +19,7 @@ import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import entity_check as EC  # noqa: E402
 import extend_source_c as E  # noqa: E402
 import rewrite_audit as R  # noqa: E402
 
@@ -58,12 +59,12 @@ def finish():
     for _, r in m.iterrows():
         t, _ = E.tidy(r["raw"], r["text"])
         f1, _n = E.check(r["text"], t)
-        f5 = E.check_v5(r["text"], t)
+        f5 = E.check_v5(r["text"], t) + EC.check_entities(r["text"], t)
         rows.append(dict(id=r["id"], base_id=r["base_id"], band=r["band"], original=r["text"], rewrite=t, f1=f1, f5=f5))
     d = pd.DataFrame(rows)
     d["ok34"] = d.f1.map(len) == 0
     d["ok345"] = d.ok34 & (d.f5.map(len) == 0)
-    print(f"\nEnron trial, {'prompt ' + stem if stem else 'standard prompt'}: {len(d)} rewrites | pass v3/v4: {int(d.ok34.sum())} | pass v3/v4 + v5: {int(d.ok345.sum())}")
+    print(f"\nEnron trial, {'prompt ' + stem if stem else 'standard prompt'}: {len(d)} rewrites | pass v3/v4: {int(d.ok34.sum())} | pass v3/v4 + v5 + names/numbers: {int(d.ok345.sum())}")
     print("pass v3/v4 + v5 by length:", d.groupby("band").ok345.agg(["sum", "count"]).to_dict("index"))
     reasons = {}
     for fl in list(d.f1) + list(d.f5):
