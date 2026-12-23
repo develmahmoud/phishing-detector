@@ -10,7 +10,7 @@ Drafted by Claude on 2026-11-11 as proposals; accepted by Mahmoud on 2026-11-12.
 - Approved by the supervisor on 2026-12-21: rule v4 (deviation 21); the strict audit definition (deviation 23); the Inkling answer format as a supplementary configuration (deviation 26); three GPU days, all five checkpoints, and the run order of deviation 28; keeping model files until the experiments end.
 - Written by Claude and awaiting Mahmoud's and the supervisor's confirmation: the strip of simple fill-in fields inside rule v4 (deviation 21), deviations 16 to 20 and 22 to 25, the PSARC settings that the plan leaves open (deviation 27: costs, margins, grid), the Source D decision (deviation 29), the development-pair top-up (deviation 30).
 - Done since 2026-12-21: rule v4 selection and a third rewriting wave gave 1,000 pairs per class in the paired test pool; cluster-disjoint partitions were built; development Source C pairs reached 332 legitimate and 336 phishing (deviation 30); the leakage check shows no blocking problem (deviation 31); audit sheets (200 pairs, strict definition) were regenerated and are waiting for the two reviewers (deviation 32).
-- NOT yet frozen: the paired test pool (it is frozen after the audit passes),the audit result, the prompts (frozen with `run_test.py freeze-prompts`), PSARC costs and thresholds. No test email has been run through any detector.
+- NOT yet frozen: the paired test pool (it is frozen after the audit passes), the audit result, the prompts (frozen with `run_test.py freeze-prompts`), PSARC costs and thresholds. No test email has been run through any detector.
 
 ## 1. Research questions, hypotheses and decision criteria (revised 2026-12-21)
 
