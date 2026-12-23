@@ -154,6 +154,9 @@ def cmd_rewrite(a):
         label += "_p" + os.path.splitext(os.path.basename(a.prompt_file))[0]
     if a.max_new:
         max_new = a.max_new
+    rewriter = a.rewriter or REWRITER
+    if a.rewriter:                          # trial with another rewriting model (development data only)
+        label += "_m" + re.sub(r"[^A-Za-z0-9]+", "", a.rewriter.split("/")[-1])
     if a.retries:
         label += "_retry"
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
@@ -166,18 +169,18 @@ def cmd_rewrite(a):
     mem = round(torch.cuda.get_device_properties(0).total_memory / 2**30, 1)
     log(f"extension {label} rewrite start | GPU {gpu} {mem} GiB | torch {torch.__version__} | "
         f"transformers {transformers.__version__} | batch {BATCH}, fallback 1")
-    tok = AutoTokenizer.from_pretrained(REWRITER)
+    tok = AutoTokenizer.from_pretrained(rewriter)
     load_args = dict(device_map="auto",
                      quantization_config=BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float16))
     try:
         # Newer transformers tries to load Hub speed-up kernels that need triton (not available on Windows).
         # Turning them off keeps the standard layers, as in the Colab runs.
-        model = AutoModelForCausalLM.from_pretrained(REWRITER, use_kernels=False, **load_args)
+        model = AutoModelForCausalLM.from_pretrained(rewriter, use_kernels=False, **load_args)
     except TypeError:
-        model = AutoModelForCausalLM.from_pretrained(REWRITER, **load_args)
+        model = AutoModelForCausalLM.from_pretrained(rewriter, **load_args)
     tok.pad_token = tok.eos_token
     tok.padding_side = "left"
-    log(f"loaded {REWRITER}, 4-bit")
+    log(f"loaded {rewriter}, 4-bit")
 
     sampling = [a.sample is not None]
 
@@ -455,6 +458,8 @@ def main():
                    help="sampled decoding with this seed (development retries only; test rewrites are greedy)")
     r.add_argument("--retries", type=int, default=0,
                    help="regenerate rewrites that fail the checks (incl. entity_check) up to N times, sampled; output gets _retry in its name")
+    r.add_argument("--rewriter", default=None,
+                   help="Hugging Face id of another rewriting model (trial runs only; default Mistral-7B-Instruct-v0.3)")
     s = sub.add_parser("select"); s.add_argument("--target", type=int, default=1000)
     a = p.parse_args()
     {"draw": cmd_draw, "rewrite": cmd_rewrite, "select": cmd_select}[a.cmd](a)

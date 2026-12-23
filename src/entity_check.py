@@ -47,13 +47,18 @@ def _placeholders(t):
     return re.findall(r"\[(?:URL|EMAIL_ADDRESS|PHONE_NUMBER)\]", t)
 
 
+PLACEHOLDER = re.compile(r"\[(?:URL|EMAIL_ADDRESS|PHONE_NUMBER)\]")
+
+
 def _words(t):
+    t = PLACEHOLDER.sub(" ", t)
     return {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z\-]*", t)}
 
 
 def _names(t):
     """Capitalised words in the middle of a sentence, plus short all-caps acronyms."""
     names = set()
+    t = PLACEHOLDER.sub(" ", t)
     toks = re.findall(r"[A-Za-z][A-Za-z'&\-]*|[.!?:]|\n", t)
     start = True
     for w in toks:
