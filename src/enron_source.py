@@ -43,9 +43,9 @@ SEED = 42
 SENT = {"sent", "sent_items", "_sent_mail"}
 LOG = eb.LOG
 
-SUBJECT_REPLY = re.compile(r"(?i)^\s*(re|fw|fwd)\s*:")
+SUBJECT_REPLY = re.compile(r"(?i)^\s*(?:re|fw|fwd)\s*:")
 QUOTED = re.compile(r"(?im)(?:^\s*>)|(?:-{2,}\s*original message\s*-{2,})|(?:\bwrote:)|(?:forwarded by)|(?:^\s*from:.*\n\s*(?:sent|to|date):)")
-AUTO = re.compile(r"(?i)automatically generated|auto-?reply|out of (the )?office|calendar entry|meeting request|this is an automated|do not reply to this")
+AUTO = re.compile(r"(?i)automatically generated|auto-?reply|out of (?:the )?office|calendar entry|meeting request|this is an automated|do not reply to this")
 
 
 def parse(raw):
